@@ -10,7 +10,7 @@ pacman -Syyu --noconfirm --needed \
   harfbuzz freetype2 fontconfig libxkbcommon sdbus-cpp systemd \
   libjpeg-turbo libraw lcms2 libde265 dav1d charls libpng libjxl openjpeg2 \
   x264 x265 kvazaar libwebp libvpx svt-av1 rav1e jxrlib libheif numactl \
-  gstreamer gst-plugins-base-libs glib2 libunwind \
+  gstreamer gst-plugins-base-libs glib2 glib2-devel libunwind \
   openssl zlib bzip2 xz zstd lz4 brotli expat libffi pcre2 libcap \
   shaderc ttf-dejavu github-cli gperf python-jinja python-pyelftools texinfo
 printf 'int main() {}\n' | g++ -std=c++2c -x c++ -fsyntax-only -

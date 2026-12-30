@@ -14,8 +14,10 @@ flags = shlex.split(subprocess.check_output(['pkg-config', '--static', '--libs',
 dynamic = {'vulkan', 'va', 'va-drm', 'drm', 'm'}
 result = ['-Wl,--start-group']
 for flag in flags:
-    if flag in {'-lstdc++', '-lgcc', '-lgcc_s'}:
-        continue  # The compiler supplies it via -static-libstdc++.
+    # cargo-c includes -lc for rav1e. Pulling libc.a into a dynamic glibc
+    # process can crash before main. Let the compiler select its runtimes.
+    if flag in {'-lc', '-lstdc++', '-lgcc', '-lgcc_s'}:
+        continue
     if flag == '-lnsl':
         # GStreamer probes Solaris networking libraries even on Linux, where
         # its socketpair/getifaddrs calls are supplied by libc.

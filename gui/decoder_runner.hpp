@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_wakeup.hpp"
 #include "decoder_registry.hpp"
 #include <atomic>
 #include <condition_variable>
@@ -7,6 +8,7 @@
 #include <thread>
 namespace codec_gui::gui {
 class DecoderRunner {
+	UiWakeup* wakeup_;
 	struct Job {
 		Command command;
 		ImageDecodeInput input;
@@ -23,7 +25,7 @@ class DecoderRunner {
 	void publish(Action);
 
   public:
-	DecoderRunner();
+	explicit DecoderRunner(UiWakeup* wakeup = nullptr);
 	~DecoderRunner();
 	void submit(const Command &, const AppState &);
 	void cancel(ImageId);

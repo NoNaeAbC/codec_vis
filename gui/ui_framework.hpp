@@ -160,6 +160,7 @@ namespace codec_gui::gui::ui {
 		void         image_difference(Rect rect, ImageId first, ImageId second, float gain);
 		void         label(Rect rect, std::string text, Color color, float size = 0, TextAlign align = TextAlign::Left,
 						   TextOverflow overflow = TextOverflow::Ellipsis, FontRole font = FontRole::Interface);
+		auto tooltip_deadline() const { return tooltipDeadline_; }
 		void         tooltip(Rect target, std::string text);
 		bool         button(std::string id, std::string label, Rect rect, bool enabled = true, bool selected = false);
 		bool         checkbox(std::string id, std::string label, Rect rect, bool &value, bool enabled = true);
@@ -215,6 +216,7 @@ namespace codec_gui::gui::ui {
 		std::string                        focus_, capture_, popup_, tooltip_;
 		std::string                        tooltipHover_;
 		std::chrono::steady_clock::time_point tooltipSince_{};
+		std::chrono::steady_clock::time_point tooltipDeadline_ = std::chrono::steady_clock::time_point::max();
 		bool tooltipSuppressed_ = false;
 		Point                              pointer_, pressed_;
 		float                              capturedValue_ = 0;

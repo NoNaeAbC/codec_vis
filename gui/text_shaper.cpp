@@ -32,14 +32,9 @@ void checked_ft(FT_Error error, const char* operation) {
 	}
 }
 
-std::filesystem::path match_font_file(const char* patternName) {
-	FcConfig* config = FcInitLoadConfigAndFonts();
-	if (config == nullptr) {
-		return {};
-	}
+std::filesystem::path match_font_file(FcConfig* config, const char* patternName) {
 	FcPattern* pattern = FcNameParse(reinterpret_cast<const FcChar8*>(patternName));
 	if (pattern == nullptr) {
-		FcConfigDestroy(config);
 		return {};
 	}
 	FcConfigSubstitute(config, pattern, FcMatchPattern);
@@ -59,7 +54,6 @@ std::filesystem::path match_font_file(const char* patternName) {
 		FcPatternDestroy(match);
 	}
 	FcPatternDestroy(pattern);
-	FcConfigDestroy(config);
 	return path;
 }
 
@@ -72,8 +66,10 @@ std::vector<std::filesystem::path> secondary_font_candidates() {
 		"FreeSans",
 	};
 	std::vector<std::filesystem::path> out;
+	std::unique_ptr<FcConfig, decltype(&FcConfigDestroy)> config(FcInitLoadConfigAndFonts(), FcConfigDestroy);
+	if (!config) return out;
 	for (const char* candidate : Candidates) {
-		const std::filesystem::path path = match_font_file(candidate);
+		const std::filesystem::path path = match_font_file(config.get(), candidate);
 		if (!path.empty() && std::filesystem::exists(path) && std::ranges::find(out, path) == out.end()) {
 			out.emplace_back(path);
 		}

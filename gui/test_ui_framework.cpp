@@ -510,7 +510,10 @@ int main() {
 		CHECK(point != ui.widgets().end());
 		Input move; move.kind = InputKind::Move; move.point = {point->rect.x + 6, point->rect.y + 6};
 		ui.handle(move); frame();
-		std::this_thread::sleep_for(std::chrono::milliseconds(450)); frame();
+		const auto deadline = ui.tooltip_deadline();
+		CHECK(deadline != std::chrono::steady_clock::time_point::max());
+		std::this_thread::sleep_until(deadline); frame();
+		CHECK(ui.tooltip_deadline() == std::chrono::steady_clock::time_point::max());
 		auto tooltip = std::ranges::find_if(ui.commands(), [](const auto& c) { return c.kind == DrawCommandKind::Text && c.text.find("12345 bytes") != std::string::npos; });
 		CHECK(tooltip != ui.commands().end() && tooltip->layer == 1000);
 		CHECK(tooltip->rect.x >= 0 && tooltip->rect.y >= 0 && tooltip->rect.x + tooltip->rect.w <= native.w && tooltip->rect.y + tooltip->rect.h <= native.h);

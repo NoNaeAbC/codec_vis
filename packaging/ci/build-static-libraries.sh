@@ -31,7 +31,16 @@ meson_static() {
   meson setup "${mode[@]}" "$SOURCES/arch/$name/build-static" "$SOURCES/arch/$name" \
     --prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static -Dauto_features=disabled "$@"
   meson compile -C "$SOURCES/arch/$name/build-static" -j "$JOBS"
-  meson install -C "$SOURCES/arch/$name/build-static"
+  if [[ "$name" == fontconfig ]]; then
+    # Look up the host's /etc/fonts at runtime. Never install into the builder's /etc.
+    local stage
+    stage=$(mktemp -d)
+    meson install -C "$SOURCES/arch/$name/build-static" --destdir "$stage"
+    cp -a "$stage$PREFIX/." "$PREFIX/"
+    rm -rf "$stage"
+  else
+    meson install -C "$SOURCES/arch/$name/build-static"
+  fi
 }
 autotools_static() {
   local name=$1; shift
@@ -70,7 +79,7 @@ autotools_static lcms2 --without-jpeg --without-tiff
 source_package freetype freetype2
 cmake_static freetype
 source_package fontconfig
-meson_static fontconfig -Ddoc=disabled -Dtests=disabled -Dtools=disabled -Dxml-backend=expat
+meson_static fontconfig --sysconfdir=/etc -Ddoc=disabled -Dtests=disabled -Dtools=disabled -Dxml-backend=expat
 source_package openjpeg openjpeg2
 cmake_static openjpeg -DBUILD_CODEC=OFF
 source_package webp libwebp

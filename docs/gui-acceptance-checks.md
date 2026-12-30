@@ -4,12 +4,12 @@ This checklist maps `docs/gui-requirements.md` acceptance items to current deter
 
 ## Minimum Acceptance
 
-- starts under Wayland, opens one window, and presents multiple frames: `timeout 5 ./codec_vis_gui --smoke-frames 3`
+- starts under Wayland, opens one window, and submits multiple frames: `timeout 5 ./codec_vis_gui --smoke-frames 3`
 - renders shaped text through HarfBuzz path: `make test_text_shaper test_text_atlas`; smoke output includes `HarfBuzz` and `Text quads`
 - substitute text rendering: `make test_text_shaper`; verifies missing primary font substitution and per-glyph secondary-font substitution from a secondary face
 - imports an image from `argv`: `timeout 5 ./codec_vis_gui --smoke-frames 3 --probe-image-pixels "$smoke_image"` after creating the JPEG source
 - imports an image through the D-Bus file portal: `make test_platform_portal`; live portal path is `CommandKind::ShowOpenFilePortal`, and portal response handling is tested for cancellation and returned URIs
-- displays source image in a pane: `make test_gui_model test_draw_list`; pixel smoke prints `Image pixel probe: nonblank`
+- displays source image in a pane: `make test_gui_model test_draw_list`; pixel smoke prints `Image pixel probe: 15 linear BT.2020 samples matched`
 - supports fit, 100%, pan, and zoom: `make test_gui_model test_ui_interaction`
 - lists source image in `ImageList`: `make test_draw_list test_ui_widgets`
 - queries backend parameter metadata: `make test_encoder_backends`
@@ -37,7 +37,9 @@ This checklist maps `docs/gui-requirements.md` acceptance items to current deter
 
 ## Manual Smoke Commands
 
-Create a temporary real source image and run the renderer pixel probe:
+The probe compares 15 locations in the first visible image on the initial frame with a CPU reference, including scaling and mip filtering. A mismatch fails the command. The frame count measures successful submissions to the presentation queue. It cannot confirm when a compositor displayed them.
+
+Create a temporary real source image and run the renderer pixel probe.
 
 ```sh
 smoke_image="$(mktemp codec_vis_smoke.XXXXXX.jpg)"
@@ -49,12 +51,12 @@ timeout 5 ./codec_vis_gui --smoke-frames 3 --probe-image-pixels "$smoke_image"
 Expected output includes:
 
 ```text
-Wayland: xdg-shell window 1280x720
-Image pixel probe: nonblank
-Frames presented: 3
+Wayland: xdg-shell window 1920x1080
+Image pixel probe: 15 linear BT.2020 samples matched
+Frames submitted: 3
 Vulkan renderer:
 Images: 1
-Visible pane rects: 1
+Panes: 1
 ```
 
 Live desktop portal smoke:

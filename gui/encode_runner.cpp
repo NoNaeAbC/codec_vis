@@ -39,8 +39,8 @@ namespace codec_gui::gui {
 
 	} // namespace
 
-	EncodeRunner::EncodeRunner(std::span<const EncoderBackend> backends, MetricEvaluator evaluator)
-		: backends_(backends.begin(), backends.end()), metricEvaluator_(std::move(evaluator)),
+	EncodeRunner::EncodeRunner(std::span<const EncoderBackend> backends, MetricEvaluator evaluator, UiWakeup* wakeup)
+		: wakeup_(wakeup), backends_(backends.begin(), backends.end()), metricEvaluator_(std::move(evaluator)),
 		  clockStart_(std::chrono::steady_clock::now()) {
 		encodeWorker_     = std::thread([this] { run_encode_worker(); });
 		decodeWorker_     = std::thread([this] { run_decode_worker(); });
@@ -339,6 +339,7 @@ namespace codec_gui::gui {
 		if (action.kind == ActionKind::LivePreviewCompleted)
 			std::erase_if(actions_, [](const auto &a) { return a.kind == ActionKind::LivePreviewCompleted; });
 		actions_.push_back(std::move(action));
+		if (wakeup_) wakeup_->notify();
 	}
 
 	void EncodeRunner::push_decode_job(DecodeJob job) {

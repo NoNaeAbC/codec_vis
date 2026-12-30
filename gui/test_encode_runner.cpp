@@ -2,6 +2,7 @@
 #include "../codec_gui_x265.hpp"
 #include "app_state.hpp"
 #include "encode_runner.hpp"
+#include <poll.h>
 #include "encoder_backends.hpp"
 #include "raw_image_conversion.hpp"
 #include <cmath>
@@ -135,8 +136,13 @@ int main() {
 	command.image = image.id;
 	command.backend = backend.id;
 
-	EncodeRunner runner(backends);
+	UiWakeup wakeup;
+	EncodeRunner runner(backends, compute_metric, &wakeup);
+	pollfd ready{wakeup.fd(), POLLIN, 0};
+	CODEC_VIS_CHECK(poll(&ready, 1, 0) == 0);
 	runner.submit(command, state);
+	CODEC_VIS_CHECK(poll(&ready, 1, 5000) == 1 && (ready.revents & POLLIN));
+	wakeup.consume();
 
 	bool sawStarted = false;
 	bool sawCompleted = false;

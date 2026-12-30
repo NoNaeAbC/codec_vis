@@ -1,6 +1,8 @@
 #include "test_check.hpp"
 #include "../codec_gui_x265.hpp"
 #include "raw_image_conversion.hpp"
+#include "image_probe.hpp"
+#include <limits>
 #include "raw_image_utils.hpp"
 
 #include <cassert>
@@ -55,6 +57,22 @@ RawImage make_gray14_image() {
 int main() {
 	using namespace codec_gui;
 	using namespace codec_gui::gui;
+
+	LinearBt2020Image pattern{2, 2, {}};
+	pattern.planes[0] = {0, 1, 2, 1};
+	pattern.planes[1] = {0, 0, 0, 0};
+	pattern.planes[2] = {0, 0, 0, -1};
+	const ImageProbeReference native(pattern, 1);
+	CODEC_VIS_CHECK(native.matches(0, native.sample(0, .25f, .25f)));
+	CODEC_VIS_CHECK(native.matches(2, native.sample(0, .25f, .75f)));
+	CODEC_VIS_CHECK(!native.matches(0, native.sample(0, .25f, .75f)));
+	CODEC_VIS_CHECK(!native.matches(native.sample(2, .75f, .75f), native.sample(0, .75f, .75f)));
+	CODEC_VIS_CHECK(!native.matches(std::numeric_limits<float>::quiet_NaN(), 0));
+	const ImageProbeReference half(pattern, 2);
+	CODEC_VIS_CHECK(half.matches(1, half.sample(0, .5f, .5f)));
+	CODEC_VIS_CHECK(half.matches(-.25f, half.sample(2, .5f, .5f)));
+	const ImageProbeReference mixed(pattern, std::sqrt(2.f));
+	CODEC_VIS_CHECK(mixed.matches(.5f, mixed.sample(0, .25f, .25f)));
 
 	const std::vector<uint8_t> gray = raw_image_to_rgba8(make_gray10_image());
 	CODEC_VIS_CHECK(gray.size() == 8);

@@ -191,7 +191,10 @@ namespace codec_gui::gui::ui {
 		if (clips_.size() != 1 || !scrollScopes_.empty()) throw std::logic_error("Unbalanced UI scope");
 		const auto now = std::chrono::steady_clock::now();
 		if (tooltip_ != tooltipHover_) { tooltipHover_ = tooltip_; tooltipSince_ = now; }
-		if (!tooltip_.empty() && !tooltipSuppressed_ && capture_.empty() && popup_.empty() && now - tooltipSince_ >= std::chrono::milliseconds(400)) {
+		const bool eligible = !tooltip_.empty() && !tooltipSuppressed_ && capture_.empty() && popup_.empty();
+		const auto deadline = tooltipSince_ + std::chrono::milliseconds(400);
+		tooltipDeadline_ = eligible && now < deadline ? deadline : std::chrono::steady_clock::time_point::max();
+		if (eligible && now >= deadline) {
 			const float width = std::min(560.f, bounds_.w - 24);
 			std::istringstream lines(tooltip_);
 			std::string line;

@@ -16,6 +16,9 @@ set -e
 [[ "$status" == 2 ]]
 # Hosted runners cannot promise FP16/color-managed Wayland presentation. Verify
 # the real embedded shaders and both FT font faces without weakening the GUI.
+./viewer --check-assets 2>fontconfig.log || { cat fontconfig.log >&2; exit 1; }
+cat fontconfig.log >&2
+if grep -qi 'Fontconfig error' fontconfig.log; then exit 1; fi
 printf '<fontconfig><dir>/does-not-exist</dir></fontconfig>\n' >empty-fonts.conf
 export FONTCONFIG_FILE="$work/empty-fonts.conf"
 ./viewer --check-assets | tee "$root/dist/smoke-test.txt"

@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_wakeup.hpp"
 
 #include "app_state.hpp"
 #include "encoder_backends.hpp"
@@ -17,10 +18,11 @@
 namespace codec_gui::gui {
 
 	class EncodeRunner {
+		UiWakeup* wakeup_;
 	public:
 		using MetricEvaluator = std::function<QualityMetricRecord(std::string_view, const LinearBt2020Image &,
 																  const LinearBt2020Image &)>;
-		explicit EncodeRunner(std::span<const EncoderBackend> backends, MetricEvaluator evaluator = compute_metric);
+		explicit EncodeRunner(std::span<const EncoderBackend> backends, MetricEvaluator evaluator = compute_metric, UiWakeup* wakeup = nullptr);
 		EncodeRunner(const EncodeRunner &)            = delete;
 		EncodeRunner &operator=(const EncodeRunner &) = delete;
 		~EncodeRunner();

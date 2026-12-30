@@ -106,7 +106,9 @@ void EnergyAccess::request(const std::filesystem::path& helper) {
 	worker_ = std::jthread([this, helper](std::stop_token stop) {
 		auto result = authorize(stop, helper);
 		std::lock_guard lock(mutex_);
-		if (!stop.stop_requested()) result_ = std::move(result);
+		if (stop.stop_requested()) return;
+		result_ = std::move(result);
+		if (wakeup_) wakeup_->notify();
 	});
 }
 void EnergyAccess::cancel() {

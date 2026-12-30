@@ -2,7 +2,7 @@
 #include "decode_energy.hpp"
 #include <algorithm>
 namespace codec_gui::gui {
-DecoderRunner::DecoderRunner() : worker_([this] { work(); }) {}
+DecoderRunner::DecoderRunner(UiWakeup* wakeup) : wakeup_(wakeup), worker_([this] { work(); }) {}
 DecoderRunner::~DecoderRunner() {
 	{
 		std::lock_guard lock(mutex_);
@@ -32,6 +32,7 @@ void DecoderRunner::submit(const Command &command, const AppState &state) {
 void DecoderRunner::publish(Action a) {
 	std::lock_guard lock(mutex_);
 	actions_.push_back(std::move(a));
+	if (wakeup_) wakeup_->notify();
 }
 std::vector<Action> DecoderRunner::take_actions() {
 	std::lock_guard lock(mutex_);

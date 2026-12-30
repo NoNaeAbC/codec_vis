@@ -7,6 +7,8 @@
 #include "energy_access.hpp"
 #include "encoder_backends.hpp"
 #include "layout.hpp"
+#include "image_probe.hpp"
+#include "paint_scene.hpp"
 #include "render_vulkan.hpp"
 #include "text_atlas.hpp"
 #include "text_shaper.hpp"
@@ -45,7 +47,23 @@ namespace {
 DecoderRunner* imageDecoderRunner=nullptr;
 EnergyAccess* energyAccessRunner=nullptr;
 
-using ActionFuture = std::future<std::vector<Action>>;
+struct AsyncCommands {
+	UiWakeup& wakeup;
+	struct Job {
+		std::future<std::vector<Action>> result;
+		std::jthread worker;
+	};
+	std::vector<Job> jobs;
+
+	void submit(std::packaged_task<std::vector<Action>()> task) {
+		auto result = task.get_future();
+		std::jthread worker([&wakeup = wakeup, task = std::move(task)]() mutable {
+			task(); // Publish the result or exception before waking the UI.
+			wakeup.notify();
+		});
+		jobs.push_back({std::move(result), std::move(worker)});
+	}
+};
 
 void print_runtime_probe() {
 	std::cout << "Vulkan: " << vulkan_runtime_version_string() << '\n';
@@ -72,7 +90,7 @@ void apply_action_and_commands(
 	const Action& action,
 	std::span<const EncoderBackend> backends,
 	EncodeRunner* runner = nullptr,
-	std::vector<ActionFuture>* asyncCommands = nullptr
+	AsyncCommands* asyncCommands = nullptr
 ) {
 	std::vector<Action> pending{action};
 	while (!pending.empty()) {
@@ -100,7 +118,7 @@ void apply_action_and_commands(
 			if (asyncCommands != nullptr && should_run_async(command.kind)) {
 				AppState snapshot = state;
 				std::vector<EncoderBackend> backendSnapshot(backends.begin(), backends.end());
-				asyncCommands->push_back(std::async(std::launch::async, [command, snapshot = std::move(snapshot), backendSnapshot = std::move(backendSnapshot)]() mutable {
+				asyncCommands->submit(std::packaged_task([command, snapshot = std::move(snapshot), backendSnapshot = std::move(backendSnapshot)]() mutable {
 					return execute_command(command, snapshot, CommandContext{backendSnapshot});
 				}));
 				continue;
@@ -115,10 +133,11 @@ void apply_action_and_commands(
 	}
 }
 
-void collect_async_actions(std::vector<ActionFuture>& futures, std::vector<Action>& out) {
+void collect_async_actions(AsyncCommands& commands, std::vector<Action>& out) {
+	auto& futures = commands.jobs;
 	for (auto it = futures.begin(); it != futures.end();) {
-		if (it->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-			std::vector<Action> actions = it->get();
+		if (it->result.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+			std::vector<Action> actions = it->result.get();
 			for (Action& action : actions) {
 				out.push_back(std::move(action));
 			}
@@ -127,6 +146,51 @@ void collect_async_actions(std::vector<ActionFuture>& futures, std::vector<Actio
 			++it;
 		}
 	}
+}
+
+void probe_image_pixels(VulkanRenderer& renderer, const AppState& state,
+                        const std::vector<DrawCommand>& commands, const TextAtlas& atlas, float scale) {
+	const Rect viewport{0, 0, float(state.interaction.framebufferWidth), float(state.interaction.framebufferHeight)};
+	for (const auto& item : compile_paint_scene(commands)) {
+		const auto& cmd = commands[item.commandIndex];
+		if (cmd.kind != DrawCommandKind::Image || valid(cmd.comparisonImage)) continue;
+		const auto* image = find_image(state, cmd.image);
+		if (!image || !image->decoded) continue;
+		// Leave room for the pane caption and stay inside the visible image.
+		auto clip = ui::intersect(item.clip, viewport);
+		clip.y += 40;
+		clip.h -= 40;
+		const auto area = ui::intersect(cmd.rect, clip);
+		if (!ui::valid_rect(area)) continue;
+		std::vector<Point> points;
+		for (int y = 1; y <= 3; ++y)
+			for (int x = 1; x <= 5; ++x)
+				points.push_back({area.x + area.w*x/6, area.y + area.h*y/4});
+		const auto pixels = renderer.render_draw_list_linear_samples(commands, &atlas, points);
+		const auto& raw = *image->decoded;
+		const auto uv = cmd.uvRect;
+		const float density = std::max(std::abs(uv.w)*raw.width/(cmd.rect.w*scale),
+		                               std::abs(uv.h)*raw.height/(cmd.rect.h*scale));
+		const ImageProbeReference reference(raw_image_to_linear_bt2020(raw), density);
+		auto center = [scale](float p) { return (std::floor(p*scale)+.5f)/scale; };
+		for (std::size_t i = 0; i < points.size(); ++i) {
+			const auto p = points[i];
+			const float u = uv.x + (center(p.x)-cmd.rect.x)/cmd.rect.w*uv.w;
+			const float v = uv.y + (center(p.y)-cmd.rect.y)/cmd.rect.h*uv.h;
+			for (int c = 0; c < 3; ++c) {
+				const float expected = reference.sample(c, u, v);
+				const float actual = pixels.at(i)[c];
+				if (!reference.matches(actual, expected)) {
+					throw std::runtime_error("Image pixel probe failed at (" + std::to_string(p.x) + ", " +
+						std::to_string(p.y) + "), linear BT.2020 " + "RGB"[c] + " expected " +
+						std::to_string(expected) + ", got " + std::to_string(actual));
+				}
+			}
+		}
+		std::cout << "Image pixel probe: " << points.size() << " linear BT.2020 samples matched\n";
+		return;
+	}
+	throw std::runtime_error("Image pixel probe requires a visible decoded image");
 }
 
 } // namespace
@@ -185,9 +249,10 @@ int main(int argc, char** argv) {
 
 	AppState state;
 	const std::vector<EncoderBackend> backends = initial_encoder_backends();
-	EncodeRunner encodeRunner(backends);
-	DecoderRunner decoderRunner;imageDecoderRunner=&decoderRunner;
-    EnergyAccess energyAccess;energyAccessRunner=&energyAccess;
+	UiWakeup wakeup;
+	EncodeRunner encodeRunner(backends, compute_metric, &wakeup);
+	DecoderRunner decoderRunner(&wakeup);imageDecoderRunner=&decoderRunner;
+    EnergyAccess energyAccess(&wakeup);energyAccessRunner=&energyAccess;
     if(auto counter=open_energy_counter()) {
         state.energyAccessEnabled=true;state.energyAccessDomain=counter->domain;
         set_session_energy_counter(std::move(counter));
@@ -212,7 +277,7 @@ int main(int argc, char** argv) {
 	if (!state.backends.empty()) {
 		state.selection.selectedBackend = state.backends.front().id;
 	}
-	std::vector<ActionFuture> asyncCommands;
+	AsyncCommands asyncCommands{wakeup, {}};
 	state.interaction.framebufferWidth = windowWidth;
 	state.interaction.framebufferHeight = windowHeight;
 	if (!sourcePaths.empty()) {
@@ -246,13 +311,21 @@ int main(int argc, char** argv) {
 	auto elapsed_seconds = [&]() {
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
 	};
+	using Clock = std::chrono::steady_clock;
+	auto nextRedraw = Clock::time_point::max();
 	auto rebuild_frame_model = [&]() {
+		const double seconds = elapsed_seconds();
         for(int pass=0;pass<3;++pass){
-            auto actions=workbench.build(state,{0,0,float(state.interaction.framebufferWidth),float(state.interaction.framebufferHeight)},elapsed_seconds(),renderScale);
+            auto actions=workbench.build(state,{0,0,float(state.interaction.framebufferWidth),float(state.interaction.framebufferHeight)},seconds,renderScale);
             if(actions.empty()&&!workbench.needs_rebuild())break;
             for(const auto& action:actions)apply_action_and_commands(state,action,backends,&encodeRunner,&asyncCommands);
         }
-        drawCommands=workbench.commands();
+		nextRedraw = workbench.context().tooltip_deadline();
+		if (workbench.animated()) {
+			const auto nextBlink = startTime + std::chrono::milliseconds(500 * (static_cast<long long>(seconds * 2) + 1));
+			nextRedraw = std::min(nextRedraw, nextBlink);
+		}
+		drawCommands = workbench.commands();
 		try {
 			if (!textShaper) textShaper = std::make_unique<TextShaper>(default_font_path(), 16.0f * renderScale);
 			textCache.build(drawCommands, *textShaper, 1024, renderScale);
@@ -295,10 +368,19 @@ int main(int argc, char** argv) {
 		int renderedLogicalWidth = window.width();
 		int renderedLogicalHeight = window.height();
 		float renderedScale = renderScale;
-		int presentedFrames = 0;
+		int submittedFrames = 0;
 		do {
-			window.dispatch_pending();
-			bool frameDirty = false;
+			const bool continuous = smokeFrames > 0;
+			int timeoutMs = -1;
+			if (!submittedFrames || continuous) timeoutMs = 0;
+			else if (nextRedraw != Clock::time_point::max()) {
+				const auto delay = std::chrono::ceil<std::chrono::milliseconds>(nextRedraw - Clock::now());
+				timeoutMs = static_cast<int>(std::max(delay, std::chrono::milliseconds::zero()).count());
+			}
+			window.dispatch_pending(timeoutMs, wakeup.fd());
+			if (window.close_requested()) break;
+			wakeup.consume();
+			bool frameDirty = Clock::now() >= nextRedraw;
             static std::string pasteTarget;
             for(const Action& action:window.take_actions()) {
                 if(action.kind==ActionKind::ClipboardText)workbench.context().paste(pasteTarget,action.text);
@@ -357,33 +439,19 @@ int main(int argc, char** argv) {
 				rebuild_frame_model();
 				renderer.sync_images(state.images,drawCommands,workbench.comparison_images());
 			}
-			if (workbench.animated()) {
-				rebuild_frame_model();
-                renderer.sync_images(state.images,drawCommands,workbench.comparison_images());
-			}
+			if (submittedFrames && !continuous && !frameDirty) continue;
 			if (probeImagePixels) {
-				Rect probeRect = workbench.canvas();
-				for (const DrawCommand& command : drawCommands) {
-					if (command.kind == DrawCommandKind::Image && valid(command.image)) {
-						probeRect = command.rect;
-						break;
-					}
-				}
-				const bool nonblank = renderer.render_draw_list_pixel_probe(drawCommands, &atlas, probeRect);
-				std::cout << "Image pixel probe: " << (nonblank ? "nonblank" : "blank") << '\n';
+				probe_image_pixels(renderer, state, drawCommands, atlas, renderScale);
 				probeImagePixels = false;
 			} else {
 				renderer.render_draw_list(drawCommands, &atlas);
 			}
-			++presentedFrames;
-			if (smokeFrames > 0 && presentedFrames >= smokeFrames) {
+			++submittedFrames;
+			if (smokeFrames > 0 && submittedFrames >= smokeFrames) {
 				break;
 			}
-			if (!smokeOnce && smokeFrames == 0) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(16));
-			}
 		} while (!smokeOnce && !window.close_requested());
-		std::cout << "Frames presented: " << presentedFrames << '\n';
+		std::cout << "Frames submitted: " << submittedFrames << '\n';
 		std::cout << "Vulkan renderer: " << renderer.device_name() << " queue " << renderer.queue_family()
 		          << " swapchain " << renderer.width() << "x" << renderer.height() << '\n';
 	} catch (const std::exception& e) {

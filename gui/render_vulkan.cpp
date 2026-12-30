@@ -124,15 +124,6 @@ VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& 
     throw std::runtime_error("Linear BT.2020 presentation requires an FP16 pass-through Wayland swapchain");
 }
 
-VkPresentModeKHR choose_present_mode(const std::vector<VkPresentModeKHR>& modes) {
-	for (VkPresentModeKHR const mode : modes) {
-		if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
-			return mode;
-		}
-	}
-	return VK_PRESENT_MODE_FIFO_KHR;
-}
-
 VkExtent2D choose_extent(const VkSurfaceCapabilitiesKHR& caps, const WaylandWindow& window) {
 	if (caps.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
 		return caps.currentExtent;
@@ -262,10 +253,6 @@ VkRect2D clamp_scissor(Rect rect, VkExtent2D extent, float scale = 1.0f) {
 	return VkRect2D{.offset={.x=x0, .y=y0}, .extent={.width=static_cast<uint32_t>(std::max(0, x1 - x0)), .height=static_cast<uint32_t>(std::max(0, y1 - y0))}};
 }
 
-Rect scaled_rect(Rect rect, float scale) {
-	return Rect{.x=rect.x * scale, .y=rect.y * scale, .w=rect.w * scale, .h=rect.h * scale};
-}
-
 std::size_t swapchain_bytes_per_pixel(VkFormat format) {
     if(format!=VK_FORMAT_R16G16B16A16_SFLOAT)throw std::runtime_error("Expected FP16 presentation");
     return 8;
@@ -280,17 +267,6 @@ std::array<float,4> read_linear_pixel(const std::vector<uint8_t>& bytes,std::siz
     std::array<uint16_t,4> half{};std::memcpy(half.data(),bytes.data()+pixel*8,8);
     return {decode_half(half[0]),decode_half(half[1]),decode_half(half[2]),decode_half(half[3])};
 }
-bool readback_has_non_background_pixels(const std::vector<uint8_t>& bytes,VkExtent2D extent,VkFormat format,Rect rect){
-    if(bytes.size()<std::size_t(extent.width)*extent.height*swapchain_bytes_per_pixel(format))return false;
-    const auto clip=clamp_scissor(rect,extent);
-    for(uint32_t y=clip.offset.y;y<uint32_t(clip.offset.y)+clip.extent.height;++y)
-        for(uint32_t x=clip.offset.x;x<uint32_t(clip.offset.x)+clip.extent.width;++x){
-            auto p=read_linear_pixel(bytes,std::size_t(y)*extent.width+x);
-            if(std::max({p[0],p[1],p[2]})>.15f)return true;
-        }
-    return false;
-}
-
 } // namespace
 
 struct TransientTextResources {
@@ -420,8 +396,6 @@ struct VulkanRenderer::Impl {
 	std::vector<GpuImageResource> images;
     std::optional<std::unordered_set<uint64_t>> requestedImages;
     uint64_t imageTick=0;
-	std::optional<Rect> pendingProbeRect;
-	bool lastProbeNonblank = false;
 };
 
 namespace {
@@ -708,10 +682,6 @@ VulkanRenderer VulkanRenderer::create(const WaylandWindow& window) {
 		vk_checked(vkGetPhysicalDeviceSurfaceFormatsKHR(impl->physicalDevice, impl->surface, &formatCount, formats.data()), "vkGetPhysicalDeviceSurfaceFormatsKHR");
 		const VkSurfaceFormatKHR surfaceFormat = choose_surface_format(formats);
 
-		uint32_t presentModeCount = 0;
-		vk_checked(vkGetPhysicalDeviceSurfacePresentModesKHR(impl->physicalDevice, impl->surface, &presentModeCount, nullptr), "vkGetPhysicalDeviceSurfacePresentModesKHR");
-		std::vector<VkPresentModeKHR> presentModes(presentModeCount);
-		vk_checked(vkGetPhysicalDeviceSurfacePresentModesKHR(impl->physicalDevice, impl->surface, &presentModeCount, presentModes.data()), "vkGetPhysicalDeviceSurfacePresentModesKHR");
 
 		uint32_t imageCount = surfaceCaps.minImageCount + 1;
 		if (surfaceCaps.maxImageCount > 0) {
@@ -741,7 +711,7 @@ VulkanRenderer VulkanRenderer::create(const WaylandWindow& window) {
 		swapchainInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 		swapchainInfo.preTransform = surfaceCaps.currentTransform;
 		swapchainInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-		swapchainInfo.presentMode = choose_present_mode(presentModes);
+		swapchainInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
 		swapchainInfo.clipped = VK_TRUE;
 		vk_checked(vkCreateSwapchainKHR(impl->device, &swapchainInfo, nullptr, &impl->swapchain), "vkCreateSwapchainKHR");
 
@@ -913,10 +883,6 @@ void VulkanRenderer::recreate_swapchain(const WaylandWindow& window) {
 		throw std::runtime_error("swapchain format changed; full renderer rebuild is not implemented yet");
 	}
 
-	uint32_t presentModeCount = 0;
-	vk_checked(vkGetPhysicalDeviceSurfacePresentModesKHR(impl_->physicalDevice, impl_->surface, &presentModeCount, nullptr), "vkGetPhysicalDeviceSurfacePresentModesKHR");
-	std::vector<VkPresentModeKHR> presentModes(presentModeCount);
-	vk_checked(vkGetPhysicalDeviceSurfacePresentModesKHR(impl_->physicalDevice, impl_->surface, &presentModeCount, presentModes.data()), "vkGetPhysicalDeviceSurfacePresentModesKHR");
 
 	uint32_t imageCount = surfaceCaps.minImageCount + 1;
 	if (surfaceCaps.maxImageCount > 0) {
@@ -945,7 +911,7 @@ void VulkanRenderer::recreate_swapchain(const WaylandWindow& window) {
 	swapchainInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	swapchainInfo.preTransform = surfaceCaps.currentTransform;
 	swapchainInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-	swapchainInfo.presentMode = choose_present_mode(presentModes);
+	swapchainInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
 	swapchainInfo.clipped = VK_TRUE;
 	swapchainInfo.oldSwapchain = oldSwapchain;
 	vk_checked(vkCreateSwapchainKHR(impl_->device, &swapchainInfo, nullptr, &impl_->swapchain), "vkCreateSwapchainKHR");
@@ -1307,8 +1273,8 @@ void VulkanRenderer::render_draw_list(const std::vector<DrawCommand>& commands, 
 	if (!valid()) {
 		throw std::runtime_error("renderer is not initialized");
 	}
-	vk_checked(vkWaitForFences(impl_->device, 1, &impl_->inFlight, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 	uint32_t imageIndex = 0;
+	vk_checked(vkWaitForFences(impl_->device, 1, &impl_->inFlight, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 	const VkResult acquire = vkAcquireNextImageKHR(impl_->device, impl_->swapchain, UINT64_MAX, impl_->imageAvailable, VK_NULL_HANDLE, &imageIndex);
 	if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
 		throw std::runtime_error("vkAcquireNextImageKHR failed");
@@ -1408,13 +1374,10 @@ void VulkanRenderer::render_draw_list(const std::vector<DrawCommand>& commands, 
     }
     if(uploadText){impl_->textAlpha=textAtlas->alpha;impl_->statistics.textUploadBytes=textAtlas->alpha.size();}
 	TransientTextResources& text = impl_->text;
-	const std::optional<Rect> probeRect = impl_->pendingProbeRect;
-	impl_->pendingProbeRect.reset();
-	impl_->lastProbeNonblank = false;
 	VkBuffer readbackBuffer = VK_NULL_HANDLE;
 	VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
 	VkDeviceSize readbackSize = 0;
-	if (probeRect) {
+	if (!impl_->probePoints.empty()) {
 		if (!impl_->swapchainTransferSrc) {
 			throw std::runtime_error("swapchain image transfer source usage is unavailable for pixel probe");
 		}
@@ -1518,7 +1481,7 @@ void VulkanRenderer::render_draw_list(const std::vector<DrawCommand>& commands, 
     image_barrier(impl_->commandBuffer,target,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         VK_ACCESS_SHADER_WRITE_BIT,0,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
-	if (probeRect) {
+	if (!impl_->probePoints.empty()) {
 		image_barrier(
 			impl_->commandBuffer,
 			impl_->swapchainImages.at(imageIndex),
@@ -1579,15 +1542,13 @@ void VulkanRenderer::render_draw_list(const std::vector<DrawCommand>& commands, 
 	if (present != VK_SUCCESS && present != VK_SUBOPTIMAL_KHR) {
 		throw std::runtime_error("vkQueuePresentKHR failed");
 	}
-	vk_checked(vkWaitForFences(impl_->device, 1, &impl_->inFlight, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-	if (probeRect) {
+	if (!impl_->probePoints.empty()) {
+		vk_checked(vkWaitForFences(impl_->device, 1, &impl_->inFlight, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 		std::vector<uint8_t> pixels(static_cast<std::size_t>(readbackSize));
 		void* mapped = nullptr;
 		vk_checked(vkMapMemory(impl_->device, readbackMemory, 0, readbackSize, 0, &mapped), "vkMapMemory");
 		std::memcpy(pixels.data(), mapped, pixels.size());
 		vkUnmapMemory(impl_->device, readbackMemory);
-        impl_->probeSamples.clear();
-        impl_->linearProbeSamples.clear();
         for(const auto& point:impl_->probePoints) {
             if(!std::isfinite(point.x) || !std::isfinite(point.y) || point.x<0 || point.y<0 ||
                point.x>=impl_->logicalExtent.width || point.y>=impl_->logicalExtent.height)
@@ -1600,23 +1561,9 @@ void VulkanRenderer::render_draw_list(const std::vector<DrawCommand>& commands, 
             impl_->probeSamples.push_back({byte(value[0]),byte(value[1]),byte(value[2]),byte(value[3])});
         }
         impl_->probePoints.clear();
-		impl_->lastProbeNonblank = readback_has_non_background_pixels(pixels, impl_->swapchainExtent, impl_->swapchainFormat, scaled_rect(*probeRect, impl_->outputScale));
 		vkDestroyBuffer(impl_->device, readbackBuffer, nullptr);
 		vkFreeMemory(impl_->device, readbackMemory, nullptr);
 	}
-}
-
-bool VulkanRenderer::render_draw_list_pixel_probe(
-	const std::vector<DrawCommand>& commands,
-	const TextAtlas* textAtlas,
-	Rect probeRect
-) {
-	if (!valid()) {
-		throw std::runtime_error("renderer is not initialized");
-	}
-	impl_->pendingProbeRect = probeRect;
-	render_draw_list(commands, textAtlas);
-	return impl_->lastProbeNonblank;
 }
 
 std::vector<std::array<float,4>> VulkanRenderer::read_image_samples(ImageId id,std::span<const Point> positions){
@@ -1668,7 +1615,8 @@ std::vector<RenderPixel> VulkanRenderer::render_draw_list_samples(const std::vec
     for(auto p:points)if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>=impl_->logicalExtent.width||p.y>=impl_->logicalExtent.height)
         throw std::invalid_argument("Pixel probe is outside the window");
     impl_->probePoints.assign(points.begin(),points.end());
-    impl_->pendingProbeRect=Rect{0,0,float(impl_->logicalExtent.width),float(impl_->logicalExtent.height)};
+    impl_->probeSamples.clear();
+    impl_->linearProbeSamples.clear();
     render_draw_list(commands,atlas);
     return impl_->probeSamples;
 }

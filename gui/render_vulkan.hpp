@@ -50,11 +50,6 @@ namespace codec_gui::gui {
         [[nodiscard]] std::vector<RenderPixel> render_draw_list_samples(
 			const std::vector<DrawCommand>& commands, const TextAtlas* atlas, std::span<const Point> logicalPoints);
 		[[nodiscard]] std::vector<std::array<float,4>> read_image_samples(ImageId image,std::span<const Point> pixelPositions);
-		[[nodiscard]] bool render_draw_list_pixel_probe(
-			const std::vector<DrawCommand>& commands,
-			const TextAtlas* textAtlas,
-			Rect probeRect
-		);
 
 	private:
 		struct Impl;

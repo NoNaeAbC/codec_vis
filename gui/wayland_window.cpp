@@ -793,29 +793,37 @@ bool WaylandWindow::request_clipboard_text(){
     wl_data_offer_receive(impl_->selectionOffer,mime.c_str(),pipes[1]);::close(pipes[1]);wl_display_flush(impl_->display);return true;
 }
 
-void WaylandWindow::dispatch_pending() {
+void WaylandWindow::dispatch_pending(int timeoutMs, int wakeFd) {
 	if (impl_ == nullptr || impl_->display == nullptr) {
 		return;
 	}
 	// Dispatching pending events alone never reads the socket. Coordinate with
 	// other Wayland readers (including the Vulkan driver) before polling it.
 	while (wl_display_prepare_read(impl_->display) != 0) {
+		timeoutMs = 0;
 		require(wl_display_dispatch_pending(impl_->display) >= 0, "Wayland event dispatch failed");
 	}
-	if (wl_display_flush(impl_->display) < 0 && errno != EAGAIN) {
+	const bool blocked = wl_display_flush(impl_->display) < 0;
+	if (blocked && errno != EAGAIN) {
 		wl_display_cancel_read(impl_->display);
 		throw std::runtime_error("Wayland display flush failed");
 	}
-	pollfd fd{.fd=wl_display_get_fd(impl_->display), .events=POLLIN, .revents=0};
+	if (!impl_->actions.empty() || impl_->closeRequested) timeoutMs = 0;
+	pollfd fds[] = {
+		{wl_display_get_fd(impl_->display), POLLIN, 0},
+		{wakeFd, POLLIN, 0},
+		{impl_->clipboardReadFd, POLLIN, 0},
+	};
+	if (blocked) fds[0].events |= POLLOUT;
 	int ready;
 	do {
-		ready = poll(&fd, 1, 0);
+		ready = poll(fds, std::size(fds), timeoutMs);
 	} while (ready < 0 && errno == EINTR);
-	if (ready > 0 && (fd.revents & POLLIN) != 0) {
+	if (ready > 0 && (fds[0].revents & POLLIN) != 0) {
 		require(wl_display_read_events(impl_->display) >= 0, "Wayland event read failed");
 	} else {
 		wl_display_cancel_read(impl_->display);
-		require(ready >= 0 && (fd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0,
+		require(ready >= 0 && (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) == 0,
 		        "Wayland display disconnected");
 	}
 	require(wl_display_dispatch_pending(impl_->display) >= 0, "Wayland event dispatch failed");

@@ -41,7 +41,7 @@ namespace codec_gui::gui {
         bool set_clipboard_text(std::string text);
 		bool request_clipboard_text(); // Completion arrives as ClipboardText action.
 
-		void dispatch_pending();
+		void dispatch_pending(int timeoutMs = 0, int wakeFd = -1);
 		[[nodiscard]] std::vector<Action> take_actions();
 
 	private:

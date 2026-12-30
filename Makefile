@@ -295,7 +295,7 @@ build/test_signal_math: gui/test_signal_math.cpp gui/test_h273_vectors.hpp gui/s
 test_raw_image_conversion: build/test_raw_image_conversion
 	./build/test_raw_image_conversion
 
-build/test_raw_image_conversion: gui/test_raw_image_conversion.cpp gui/raw_image_conversion.cpp gui/raw_image_conversion.hpp gui/raw_image_utils.hpp gui/signal_math.hpp codec_gui_x265.hpp | build
+build/test_raw_image_conversion: gui/test_raw_image_conversion.cpp gui/image_probe.hpp gui/raw_image_conversion.cpp gui/raw_image_conversion.hpp gui/raw_image_utils.hpp gui/signal_math.hpp codec_gui_x265.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ gui/test_raw_image_conversion.cpp gui/raw_image_conversion.cpp $(CODEC_LIBS) $(LDFLAGS)
 
 test_settings: build/test_settings

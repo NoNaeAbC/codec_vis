@@ -13,7 +13,7 @@ python3 scripts/static_link_flags.py $packages > build/static-link.flags
 flags=$(cat build/static-link.flags)
 # shellcheck disable=SC2086
 cflags=$(pkg-config --cflags $packages)
-make -j "${JOBS:-2}" codec_vis_gui build/test_codec_roundtrips \
+make -j "${JOBS:-2}" codec_vis_gui build/test_codec_roundtrips test_vaapi_hevc_geometry \
   CXXFLAGS='-std=c++2c -O2 -g0 -DNDEBUG -Wall -Wextra -Wpedantic' \
   LOCAL_RUNPATH= GUI_LIBS= CODEC_LIBS="$flags" CODEC_CFLAGS="$cflags" LDFLAGS="-Wl,--exclude-libs,ALL"
 install -m755 codec_vis_gui dist/codec_vis-linux-x86_64

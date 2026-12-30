@@ -99,7 +99,7 @@ PREVIEW_DECODER_SRCS := gui/preview_decoders.cpp $(DAV2D_BRIDGE_OBJ) $(SCC_DECOD
 
 all: codec_vis_cli codec_vis_gui test_gui_model test_draw_list test_ui_interaction test_ui_widgets test_wayland_window test_platform_portal test_text_shaper test_text_atlas test_encoder_backends test_app_commands test_encode_runner test_metrics test_image_ops test_raw_image_conversion test_settings test_storage
 
-test: test_workbench test_cli_help test_incremental_dependencies test_gui_model test_draw_list test_ui_interaction test_ui_widgets test_wayland_window test_platform_portal test_text_shaper test_text_atlas test_encoder_backends test_vaapi_discovery test_app_commands test_encode_runner test_metrics test_signal_math test_image_ops test_raw_image_conversion test_settings test_storage
+test: test_vaapi_hevc_geometry test_workbench test_cli_help test_incremental_dependencies test_gui_model test_draw_list test_ui_interaction test_ui_widgets test_wayland_window test_platform_portal test_text_shaper test_text_atlas test_encoder_backends test_vaapi_discovery test_app_commands test_encode_runner test_metrics test_signal_math test_image_ops test_raw_image_conversion test_settings test_storage
 
 .PHONY: test_repository test_heif_import test_decoder_workflow test_energy_access
 test: test_repository test_heif_import test_decoder_workflow test_energy_access test_ui_framework test_live_preview test_image_size_target
@@ -250,6 +250,13 @@ test_codec_integrity: build/test_codec_integrity
 
 build/test_codec_integrity: gui/test_codec_integrity.cpp build/codec_gui_image_io.o build/gui_encoder_backends.o build/gui_preview_decoders.o build/gui_raw_image_conversion.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ $^ $(CODEC_LIBS) $(LDFLAGS)
+
+.PHONY: test_vaapi_hevc_geometry
+test_vaapi_hevc_geometry: build/test_vaapi_hevc_geometry
+	./build/test_vaapi_hevc_geometry
+
+build/test_vaapi_hevc_geometry: gui/test_vaapi_hevc_geometry.cpp gui/vaapi_hevc_geometry.hpp gui/test_check.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ $< $(LDFLAGS)
 
 test_vaapi_discovery: build/test_vaapi_discovery
 	./build/test_vaapi_discovery

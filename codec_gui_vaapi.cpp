@@ -1,6 +1,7 @@
 // codec_gui_vaapi.cpp
 #include "codec_gui_x265.hpp"
 #include "gui/image_size_target.hpp"
+#include "gui/vaapi_hevc_geometry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -288,8 +289,7 @@ std::vector<std::byte> hevc_vps_header(uint8_t profileIdc, uint8_t levelIdc, boo
 }
 
 std::vector<std::byte> hevc_sps_header(
-	int width,
-	int height,
+	const VAEncSequenceParameterBufferHEVC& seq,
 	int displayWidth,
 	int displayHeight,
 	uint8_t profileIdc,
@@ -303,6 +303,8 @@ std::vector<std::byte> hevc_sps_header(
     bool palette,
     bool ibc
 ) {
+	const int width = seq.pic_width_in_luma_samples;
+	const int height = seq.pic_height_in_luma_samples;
 	BitWriter bw;
 	bw.bits(0, 4);
 	bw.bits(0, 3);
@@ -330,12 +332,12 @@ std::vector<std::byte> hevc_sps_header(
 	bw.ue(ibc ? 1 : 0); // sps_max_dec_pic_buffering_minus1
 	bw.ue(0);
 	bw.ue(0);
-	bw.ue(0);
-	bw.ue(3);
-	bw.ue(0);
-	bw.ue(3);
-	bw.ue(2);
-	bw.ue(2);
+	bw.ue(seq.log2_min_luma_coding_block_size_minus3);
+	bw.ue(seq.log2_diff_max_min_luma_coding_block_size);
+	bw.ue(seq.log2_min_transform_block_size_minus2);
+	bw.ue(seq.log2_diff_max_min_transform_block_size);
+	bw.ue(seq.max_transform_hierarchy_depth_inter);
+	bw.ue(seq.max_transform_hierarchy_depth_intra);
 	bw.bit(false);
 	bw.bit(false);
 	bw.bit(sao);
@@ -945,10 +947,10 @@ void write_sample(ImagePlane& plane, int x, int y, int bps, uint16_t sample) {
 	}
 }
 
-RawImage pad_hevc_coding_blocks(const RawImage& image) {
+RawImage pad_hevc_coding_blocks(const RawImage& image, const HevcGeometry& geometry) {
 	RawImage out;
-	out.width = (image.width + 7) & ~7;
-	out.height = (image.height + 7) & ~7;
+	out.width = geometry.width;
+	out.height = geometry.height;
 	out.format = image.format;
 	out.color = image.color;
 	out.nominalPeakNits = image.nominalPeakNits;
@@ -956,11 +958,14 @@ RawImage pad_hevc_coding_blocks(const RawImage& image) {
 	for (int p = 0; p < 3; ++p) {
 		out.planes[p].strideBytes = plane_width(out, p) * bps;
 		out.planes[p].bytes.resize(static_cast<std::size_t>(out.planes[p].strideBytes) * plane_height(out, p));
+		const auto rowBytes = static_cast<std::size_t>(plane_width(image, p)) * bps;
 		for (int y = 0; y < plane_height(out, p); ++y) {
-			for (int x = 0; x < plane_width(out, p); ++x) {
-				write_sample(out.planes[p], x, y, bps, read_sample(image.planes[p],
-				             std::min(x, plane_width(image, p) - 1), std::min(y, plane_height(image, p) - 1), bps));
-			}
+			const auto srcY = std::min(y, plane_height(image, p) - 1);
+			const auto* src = image.planes[p].bytes.data() + std::size_t(srcY) * image.planes[p].strideBytes;
+			auto* dst = out.planes[p].bytes.data() + std::size_t(y) * out.planes[p].strideBytes;
+			std::memcpy(dst, src, rowBytes);
+			for (auto offset = rowBytes; offset < std::size_t(out.planes[p].strideBytes); offset += bps)
+				std::memcpy(dst + offset, src + rowBytes - bps, bps);
 		}
 	}
 	return out;
@@ -1917,10 +1922,7 @@ VAProfile hevc_profile_for_format(PixelFormat format, bool scc) {
 	return bit_depth(format) == 8 ? VAProfileHEVCMain : VAProfileHEVCMain10;
 }
 
-void fill_equal_hevc_tiles(VAEncPictureParameterBufferHEVC& pic, uint32_t width, uint32_t height, uint32_t cols, uint32_t rows) {
-	const uint32_t ctb = 64;
-	const uint32_t ctuCols = (width + ctb - 1) / ctb;
-	const uint32_t ctuRows = (height + ctb - 1) / ctb;
+void fill_equal_hevc_tiles(VAEncPictureParameterBufferHEVC& pic, uint32_t ctuCols, uint32_t ctuRows, uint32_t cols, uint32_t rows) {
 	cols = std::clamp<uint32_t>(cols, 1, static_cast<uint32_t>(std::size(pic.column_width_minus1)));
 	rows = std::clamp<uint32_t>(rows, 1, static_cast<uint32_t>(std::size(pic.row_height_minus1)));
 	if (cols > ctuCols || rows > ctuRows) {
@@ -1942,7 +1944,7 @@ void fill_equal_hevc_tiles(VAEncPictureParameterBufferHEVC& pic, uint32_t width,
 }
 
 struct VaEncodeObjects {
-	VaDisplay display;
+	VaDisplay& display;
 	ConfigGuard config;
 	SurfaceGuard input;
 	SurfaceGuard recon;
@@ -1950,8 +1952,8 @@ struct VaEncodeObjects {
 	ContextGuard context;
 	BufferGuard coded;
 
-	VaEncodeObjects(const RawImage& image, VAProfile profile, uint32_t rtFormat, uint32_t pixelFormat, const std::string& device, uint32_t packedHeaders, uint32_t rcMode, bool contextRenderTargets = true)
-		: display(device),
+	VaEncodeObjects(VaDisplay& connection, const RawImage& image, VAProfile profile, uint32_t rtFormat, uint32_t pixelFormat, const std::string& device, uint32_t packedHeaders, uint32_t rcMode, bool contextRenderTargets = true)
+		: display(connection),
 		  config(display.dpy, [&] {
 			require_encode_configuration(display.dpy, profile, rtFormat, rcMode, packedHeaders, image.width, image.height, device);
 			return create_config(display.dpy, profile, rtFormat, packedHeaders, rcMode);
@@ -2013,7 +2015,19 @@ struct VaEncodeSession {
     using Key=std::tuple<std::string,int,int,VAProfile,uint32_t,uint32_t,uint32_t,uint32_t>;
     Key key;
     std::vector<std::pair<std::string, ParamValue>> configuration;
+    std::string device;
+    std::unique_ptr<VaDisplay> display;
     std::unique_ptr<VaEncodeObjects> objects;
+
+    VaDisplay& connection(const std::string& path) {
+        if (!display || device != path) {
+            objects.reset();
+            display.reset();
+            device = path;
+            display = std::make_unique<VaDisplay>(path);
+        }
+        return *display;
+    }
 };
 struct VaEncodeLease {
     VaEncodeSession& session;
@@ -2030,7 +2044,7 @@ struct VaEncodeLease {
                 configuration.emplace_back(p.name,p.value);
         if(!session.objects || session.key!=key){
             session.objects.reset();
-            session.objects=std::make_unique<VaEncodeObjects>(image,profile,rt,pixel,device,headers,rc);
+            session.objects=std::make_unique<VaEncodeObjects>(session.connection(device),image,profile,rt,pixel,device,headers,rc);
             session.key=std::move(key);
         } else if(rc != VA_RC_CQP || configuration!=session.configuration) {
             session.objects->restart_context(image);
@@ -2330,15 +2344,19 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	std::optional<RawImage> convertedStorage;
 	const RawImage& converted = image.format == targetFormat ? image :
 	                           convertedStorage.emplace(convert_yuv_format(image, targetFormat));
+	const std::string devicePath(device);
+	const VAProfile profile = hevc_profile_for_format(converted.format, scc);
+	// Negotiate before surface allocation, on the same display and profile as the encoder.
+	auto& display = VaEncodeLease::cached().connection(devicePath);
+	VAConfigAttrib blocks{.type=VAConfigAttribEncHEVCBlockSizes, .value=VA_ATTRIB_NOT_SUPPORTED};
+	checked(vaGetConfigAttributes(display.dpy, profile, VAEntrypointEncSlice, &blocks, 1), "query HEVC block sizes");
+	const auto geometry = hevc_geometry(converted.width, converted.height, blocks.value);
 	std::optional<RawImage> paddedStorage;
-	// Already aligned input needs neither a second frame allocation nor a
-	// per-sample edge-padding pass. Keep the caller's immutable planes alive.
-	const RawImage& encodeImage = (converted.width % 8 == 0 && converted.height % 8 == 0) ? converted :
-	                             paddedStorage.emplace(pad_hevc_coding_blocks(converted));
+	const RawImage& encodeImage = (converted.width == geometry.width && converted.height == geometry.height)
+		? converted : paddedStorage.emplace(pad_hevc_coding_blocks(converted, geometry));
 	const int depth = bit_depth(encodeImage.format);
 	const bool yuv444 = is_444(encodeImage.format);
 	const bool yuv422 = is_422(encodeImage.format);
-	const VAProfile profile = hevc_profile_for_format(encodeImage.format, scc);
 	const uint32_t rtFormat = yuv444
 		? (depth == 8 ? VA_RT_FORMAT_YUV444 : VA_RT_FORMAT_YUV444_10)
 		: (yuv422
@@ -2358,7 +2376,6 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	const auto quality = static_cast<uint32_t>(get_int_param(params, "target-usage", 4));
 	const uint32_t tileCols = static_cast<uint32_t>(std::clamp<int64_t>(get_int_param(params, "num-tile-cols", 1), 1, 19));
 	const uint32_t tileRows = static_cast<uint32_t>(std::clamp<int64_t>(get_int_param(params, "num-tile-rows", 1), 1, 21));
-	const std::string devicePath(device);
 	VaEncodeLease lease(
 		encodeImage,
 			profile,
@@ -2387,19 +2404,12 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	seq.intra_idr_period = 1;
 	seq.ip_period = 1;
 	seq.bits_per_second = (rcMode == VA_RC_CBR || rcMode == VA_RC_VBR) ? targetBitsPerSecond : 0u;
-	seq.pic_width_in_luma_samples = static_cast<uint16_t>(encodeImage.width);
-	seq.pic_height_in_luma_samples = static_cast<uint16_t>(encodeImage.height);
+	geometry.set_sequence(seq);
 	seq.seq_fields.bits.chroma_format_idc = yuv444 ? 3u : (yuv422 ? 2u : 1u);
 	seq.seq_fields.bits.bit_depth_luma_minus8 = static_cast<uint32_t>(depth - 8);
 	seq.seq_fields.bits.bit_depth_chroma_minus8 = static_cast<uint32_t>(depth - 8);
 	seq.seq_fields.bits.strong_intra_smoothing_enabled_flag = feature("strong-intra-smoothing", false) ? 1u : 0u;
 	seq.seq_fields.bits.sample_adaptive_offset_enabled_flag = feature("sao", true) ? 1u : 0u;
-	seq.log2_min_luma_coding_block_size_minus3 = 0;
-	seq.log2_diff_max_min_luma_coding_block_size = 3;
-	seq.log2_min_transform_block_size_minus2 = 0;
-	seq.log2_diff_max_min_transform_block_size = 3;
-	seq.max_transform_hierarchy_depth_inter = 2;
-	seq.max_transform_hierarchy_depth_intra = 2;
 
 	VAEncPictureParameterBufferHEVC pic{};
 	pic.decoded_curr_pic.picture_id = va.recon.surface;
@@ -2426,28 +2436,22 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	pic.pic_fields.bits.entropy_coding_sync_enabled_flag = get_param<bool>(params, "entropy-coding-sync", false) ? 1u : 0u;
 	pic.pic_fields.bits.loop_filter_across_tiles_enabled_flag = get_param<bool>(params, "loop-filter-across-tiles", true) ? 1u : 0u;
 	pic.pic_fields.bits.pps_loop_filter_across_slices_enabled_flag = get_param<bool>(params, "loop-filter-across-slices", true) ? 1u : 0u;
-	fill_equal_hevc_tiles(
-		pic,
-		static_cast<uint32_t>(encodeImage.width),
-		static_cast<uint32_t>(encodeImage.height),
-		tileCols,
-		tileRows
-	);
+	const uint32_t ctuCols = geometry.columns();
+	const uint32_t ctuRows = geometry.rows();
+	fill_equal_hevc_tiles(pic, ctuCols, ctuRows, tileCols, tileRows);
 	const char* vendor = vaQueryVendorString(va.display.dpy);
 	if (vendor && std::string_view(vendor).find("Intel iHD") != std::string_view::npos) {
 		const uint32_t tileCapacity = ((encodeImage.width + 255) / 256) * ((encodeImage.height + 127) / 128);
 		if (tileCols * tileRows > tileCapacity) {
 			throw VaError("Intel HEVC tile layout exceeds this picture's capacity (256x128 tile allocation units); reduce tile count");
 		}
-		if (ibc && (tileCols > 1 || tileRows > 1) && (encodeImage.width + 63) / 64 / tileCols < 5) {
+		if (ibc && (tileCols > 1 || tileRows > 1) && (ctuCols / tileCols) * geometry.ctu_size() < 320) {
 			throw VaError("Intel HEVC SCC intra-block copy requires tile columns at least 320 pixels wide; reduce columns or disable intra-block copy");
 		}
 	}
 
 	VAEncSliceParameterBufferHEVC slice{};
 	slice.slice_segment_address = 0;
-	const int ctb = 64;
-	slice.num_ctu_in_slice = static_cast<uint32_t>(((encodeImage.width + ctb - 1) / ctb) * ((encodeImage.height + ctb - 1) / ctb));
 	// Intel disables IBC for I slices. Use its supported intra-picture P
 	// slice case; the driver inserts the current-picture reference itself.
 	// Never put the reconstruction into the external DPB reference lists.
@@ -2484,8 +2488,7 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	                                get_param<bool>(params, "entropy-coding-sync", false);
 	const std::vector<std::byte> vpsHeader = hevc_vps_header(seq.general_profile_idc, seq.general_level_idc, seq.general_tier_flag != 0, depth, seq.seq_fields.bits.chroma_format_idc, ibc);
 	const std::vector<std::byte> spsHeader = hevc_sps_header(
-		encodeImage.width,
-		encodeImage.height,
+		seq,
 		converted.width,
 		converted.height,
 		seq.general_profile_idc,
@@ -2521,8 +2524,6 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	buffers.insert(buffers.end(), std::begin(remainingBuffers), std::end(remainingBuffers));
 	// One independent slice per tile keeps each slice inside its tile and
 	// requires no CABAC entry-point offsets inside that slice.
-	const uint32_t ctuCols = (encodeImage.width + 63) / 64;
-	const uint32_t ctuRows = (encodeImage.height + 63) / 64;
 	std::vector<PackedHeaderBuffers> packedSlices;
 	std::vector<BufferGuard> sliceBuffers;
 	packedSlices.reserve(tileCols * tileRows);

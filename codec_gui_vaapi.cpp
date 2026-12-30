@@ -2281,12 +2281,19 @@ std::vector<EncoderParamInfo> query_vaapi_hevc_parameters(std::string_view devic
 	}
 	// Only optional coding tools are editable. Required and forbidden flags
 	// are resolved again against the actual selected profile during encoding.
+	bool automaticCuQpDelta = false;
 	for (const auto& caps : capabilities) {
-		for (const auto& [name, support] : hevc_feature_support(display.dpy, caps.profile)) {
+		const auto features = hevc_feature_support(display.dpy, caps.profile);
+		automaticCuQpDelta |= features.empty();
+		for (const auto& [name, support] : features) {
 			if (support != VA_FEATURE_SUPPORTED) {
 				std::erase_if(out, [&](const EncoderParamInfo& param) { return param.name == name; });
 			}
 		}
+	}
+	if (auto* qp = find_param("cu-qp-delta"); qp && automaticCuQpDelta) {
+		qp->enabledWhen.push_back({.parameter="rate-control", .acceptedValues={"cqp"},
+		                           .explanation="Rate control enables CU QP delta signalling automatically."});
 	}
 	if (!tileSupport) {
 		std::erase_if(out, [](const EncoderParamInfo& param) {
@@ -2432,7 +2439,10 @@ EncodedImage encode_vaapi_hevc_still_image(const RawImage& image, std::span<cons
 	pic.pic_fields.bits.sign_data_hiding_enabled_flag = feature("sign-data-hiding", false) ? 1u : 0u;
 	pic.pic_fields.bits.constrained_intra_pred_flag = feature("constrained-intra", false) ? 1u : 0u;
 	pic.pic_fields.bits.transform_skip_enabled_flag = feature("transform-skip", true) ? 1u : 0u;
-	pic.pic_fields.bits.cu_qp_delta_enabled_flag = feature("cu-qp-delta", false) ? 1u : 0u;
+	// Without a coding-tool capability report, allow rate control to vary QP
+	// within the picture. The PPS must tell the decoder to parse those deltas.
+	const bool automaticCuQpDelta = features.empty() && rcMode != VA_RC_CQP;
+	pic.pic_fields.bits.cu_qp_delta_enabled_flag = automaticCuQpDelta || feature("cu-qp-delta", false);
 	pic.pic_fields.bits.entropy_coding_sync_enabled_flag = get_param<bool>(params, "entropy-coding-sync", false) ? 1u : 0u;
 	pic.pic_fields.bits.loop_filter_across_tiles_enabled_flag = get_param<bool>(params, "loop-filter-across-tiles", true) ? 1u : 0u;
 	pic.pic_fields.bits.pps_loop_filter_across_slices_enabled_flag = get_param<bool>(params, "loop-filter-across-slices", true) ? 1u : 0u;

@@ -25,7 +25,7 @@ grep -q 'Embedded shaders and fonts verified' "$root/dist/smoke-test.txt"
 # These use the same libraries and link flags as the released executable.
 for spec in 1:10:420 1:12:420 2:10:420 3:10:420 6:10:420 7:10:420 \
   8:8:444 9:8:444 10:8:444 11:8:444 12:8:444 13:8:444 14:10:420 \
-  15:10:420 16:8:420 17:8:444 18:8:420 19:10:420 20:8:420 21:10:420; do
+  15:10:420 16:8:420 17:8:444 18:8:420 19:10:420 20:8:420 21:10:420 22:10:420 22:12:400; do
   IFS=: read -r backend depth chroma <<< "$spec"
   timeout 120 "$root/build/test_codec_roundtrips" "$backend" "$depth" "$chroma" default 128 128
 done

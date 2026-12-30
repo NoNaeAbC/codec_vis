@@ -180,12 +180,25 @@ framework, model, live-preview and encode-runner suites all passed.
   without converting decoded pixels to BT.709, transfer encoding, tone mapping,
   or clamping RGB. UI palette colors are converted into BT.2020 before blending.
   Wayland color-management-v1 declares BT.2020 primaries and extended linear
-  transfer only. The application sends no luminance, reference-white brightness,
-  mastering luminance, or content-light-level requests and does not control the
-  user's screen brightness. The compositor interprets the relative signal for
-  the display. Protocol-defined defaults are not application brightness settings.
-  Color-management and FP16 storage support are required; unsupported systems
-  receive an explicit error rather than an incorrectly tagged fallback.
+  transfer with perceptual rendering intent. Once the compositor advertises
+  full-range identity RGB through color-representation-v1, the app requests
+  that pair for the opaque surface. It requests premultiplied electrical alpha
+  when advertised and otherwise uses that default. The RGB surface has no
+  chroma location. On compositors without this pair or extension, the RGB
+  representation follows compositor defaults. Color management and FP16
+  storage support are required.
+
+  **Display limits.** The app deliberately leaves luminance, mastering and
+  content light metadata unset. The working space uses 203 cd/m² per unit
+  for PQ and HLG conversion. The Wayland extended-linear defaults instead
+  describe a black level of 0.2 cd/m² and peak and reference white of 80 cd/m².
+  The target defaults to this same BT.2020 volume. Extended linear accepts all
+  finite signal values, but the protocol leaves colors outside the target
+  volume undefined. In particular, preserving negative and above-one samples
+  in the FP16 buffer does not guarantee their appearance on screen. The
+  compositor maps surface colors to the display and controls output brightness.
+  See the installed color-management-v1 XML (parametric creator and
+  set_luminances) and the [normative transfer-function appendix](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/staging/color-management/appendix.md).
   Metrics and retained source samples are independent of presentation.
 - Visible-image upload and an LRU cache. Inactive images are evicted to keep the
   cache within 512 MiB and 32 textures; images required by the current view may

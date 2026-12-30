@@ -3,6 +3,7 @@
 #include "raw_image_utils.hpp"
 #include "render_vulkan.hpp"
 #include "test_check.hpp"
+#include "test_h273_vectors.hpp"
 #include "text_atlas.hpp"
 #include "ui_framework.hpp"
 #include "wayland_window.hpp"
@@ -238,6 +239,45 @@ static void verify_gpu_difference(VulkanRenderer &renderer) {
 	std::cout << "Vulkan difference passed: exact zero and amplified adjacent 16-bit codes without a derived image or "
 				 "integer heatmap\n";
 }
+static void verify_h273_pixels(VulkanRenderer& renderer) {
+	const Point texel[] = {{1,1}}, surface[] = {{60,60}};
+	ImageObject image;
+	image.id = {991};
+	DrawCommand draw;
+	draw.kind = DrawCommandKind::Image;
+	draw.image = image.id;
+	draw.rect = {0,0,160,160};
+	draw.color = {1,1,1,1};
+	double textureError = 0, surfaceError = 0, unitError = 0;
+	for (const auto& pixel : test::h273Pixels) {
+		image.decoded = std::make_shared<RawImage>(pixel.image());
+		++image.previewRevision;
+		renderer.sync_images({&image,1}, {&draw,1});
+		const auto linear = renderer.read_image_samples(image.id, texel).at(0);
+		const auto presented = renderer.render_draw_list_linear_samples({draw}, nullptr, surface).at(0);
+		for (int c = 0; c < 3; ++c) {
+			const double expected = pixel.expected[c];
+			const double fp32 = std::abs(linear[c] - expected);
+			const double fp16 = std::abs(presented[c] - expected);
+			textureError = std::max(textureError, fp32);
+			surfaceError = std::max(surfaceError, fp16);
+			if (expected >= 0 && expected <= 1) unitError = std::max(unitError, fp16);
+			// PQ has a steep inverse and uses FP32 powers. Allow one
+			// additional half-precision step for the swapchain store.
+			const double tolerance = 5e-7 + (pixel.transfer == 16 ? 3e-4 : 2e-6) * std::abs(expected);
+			if (!(fp32 <= tolerance && fp16 <= tolerance + 0.001 * std::abs(expected))) {
+				std::cerr << "H.273 " << pixel.primaries << "/" << pixel.transfer << "/" << pixel.matrix
+				          << " channel " << c << " expected " << expected << " texture " << linear[c]
+				          << " surface " << presented[c] << '\n';
+				CHECK(false);
+			}
+		}
+	}
+	std::cout << "H.273 reference pixels passed: " << std::size(test::h273Pixels)
+	          << ", max absolute error in linear BT.2020: FP32 " << textureError << ", FP16 " << surfaceError
+	          << ", FP16 for channels in [0,1] " << unitError << '\n';
+}
+
 static void verify_linear_presentation(VulkanRenderer& renderer){
     const Point positions[]={{50,50},{150,50},{250,50},{350,50}};
     bool sawHDR=false,sawNegative=false;
@@ -434,6 +474,7 @@ int main(int argc, char **argv) try {
 	if (verify) {
 		verify_renderer(renderer, defaultFont, cache);
 		verify_gpu_difference(renderer);
+		verify_h273_pixels(renderer);
 		verify_color_conversion(renderer);
         verify_linear_presentation(renderer);
         verify_mipmapping(renderer,window.output_scale());

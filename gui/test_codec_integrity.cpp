@@ -50,6 +50,22 @@ static double rgb_error(const RawImage& a,const RawImage& b) {
 
 int main() {
     try {
+        // Decode bytes alone so retained input metadata cannot hide a missing
+        // H.273 Table 8 location in either decoder.
+        for (int location = 0; location < 6; ++location) {
+            auto input = pattern(8, false);
+            input.color.chroma420Location = Chroma420SampleLocation(location);
+            const std::vector<EncoderParam> params{{"preset", std::string("ultrafast")}};
+            EncodedImage stream;
+            stream.hevcAnnexB = encode_x265_still_image(input, params).hevcAnnexB;
+            const auto native = decode_hevc_preview(stream);
+            const auto independent = decode_libavcodec(stream, "hevc");
+            CODEC_VIS_CHECK(native.image && independent.image);
+            same_color(native.image->color, input.color, false);
+            same_color(independent.image->color, input.color, false);
+        }
+        std::cout << "PASS HEVC chroma locations 0-5 in libde265 and libavcodec\n";
+
         const auto caps=query_uvg266_parameters();
         const auto depthParam=std::ranges::find_if(caps,[](const auto& p){return p.name=="bit-depth";});
         CODEC_VIS_CHECK(depthParam!=caps.end());

@@ -1,7 +1,9 @@
+#include "decoder_registry.hpp"
 #include "encoder_backends.hpp"
 #include "encoder_param_state.hpp"
 #include "raw_image_utils.hpp"
 #include "raw_image_conversion.hpp"
+#include "storage.hpp"
 #include "test_check.hpp"
 #include "../codec_gui_image_io.hpp"
 
@@ -72,11 +74,77 @@ void run(const EncoderBackend& b,const RawImage& source,const std::vector<Encode
 	std::cout<<"PASS "<<b.name<<" "<<decoded.image->width<<"x"<<decoded.image->height<<" depth="<<bit_depth(decoded.image->format)
 		<<" format="<<static_cast<int>(decoded.image->format)<<" lossless="<<lossless<<" bytes="<<result.encoded.hevcAnnexB.size()<<std::endl;
 }
+
+void run_evc(const EncoderBackend& backend) {
+	for (const std::string profile : {"baseline", "main"}) {
+		for (const std::string depth : {"10", "12"}) {
+			for (const std::string chroma : {"420", "400"}) {
+				auto source = pattern(false, 131, 97);
+				source.color = {.primaries=ColorPrimaries::BT2020, .transfer=TransferCharacteristics::PQ,
+					.matrix=MatrixCoefficients::BT2020NonConstant, .range=ColorRange::Full,
+					.chroma420Location=Chroma420SampleLocation::TopLeft};
+				source.pixelAspectRatio = PixelAspectRatio(4, 3);
+				auto params = defaults(backend);
+				set(params, "profile", profile);
+				set(params, "preset", std::string("fast"));
+				set(params, "bit-depth", depth);
+				set(params, "chroma-subsampling", chroma);
+				const auto result = run_backend_encode(backend, source, params);
+				CODEC_VIS_CHECK(!result.encoded.hevcAnnexB.empty() && !result.encoded.previewImage);
+				ImageObject output;
+				output.encoded = result.metadata;
+				CODEC_VIS_CHECK(encoded_extension(output) == ".evc");
+				EncodedImage bytesOnly;
+				bytesOnly.hevcAnnexB = result.encoded.hevcAnnexB;
+				const auto decoded = decode_backend_preview(backend, bytesOnly);
+				if (!decoded.image) throw std::runtime_error(decoded.error);
+				const auto& reference = *result.comparisonReference;
+				CODEC_VIS_CHECK(decoded.codecSeconds > 0);
+				CODEC_VIS_CHECK(decoded.image->width == reference.width && decoded.image->height == reference.height);
+				CODEC_VIS_CHECK(decoded.image->format == reference.format);
+				CODEC_VIS_CHECK(decoded.image->pixelAspectRatio == source.pixelAspectRatio);
+				CODEC_VIS_CHECK(decoded.image->color.primaries == reference.color.primaries);
+				CODEC_VIS_CHECK(decoded.image->color.transfer == reference.color.transfer);
+				CODEC_VIS_CHECK(decoded.image->color.matrix == reference.color.matrix);
+				CODEC_VIS_CHECK(decoded.image->color.range == reference.color.range);
+				const auto location = chroma == "420" ? reference.color.chroma420Location : std::nullopt;
+				CODEC_VIS_CHECK(decoded.image->color.chroma420Location == location);
+				auto imported = decode_input_image({reinterpret_cast<const unsigned char*>(bytesOnly.hevcAnnexB.data()),
+					bytesOnly.hevcAnnexB.size()}, "roundtrip.EVC");
+				CODEC_VIS_CHECK(imported.compressedCodec == "EVC" && imported.compressedSource);
+				CODEC_VIS_CHECK(imported.pixelAspectRatio == source.pixelAspectRatio);
+				equal_samples(*decoded.image, imported);
+
+				ImageObject sourceImage;
+				sourceImage.width = imported.width;
+				sourceImage.height = imported.height;
+				sourceImage.pixelFormat = imported.format;
+				sourceImage.decoded = std::make_shared<RawImage>(std::move(imported));
+				const auto input = image_decode_input(sourceImage);
+				const auto decoders = image_decoder_candidates(input);
+				const auto xevd = std::ranges::find_if(decoders, [](const auto& candidate) { return candidate.info.id == "xevd"; });
+				CODEC_VIS_CHECK(xevd != decoders.end());
+				const auto measured = xevd->decode(*input.bytes);
+				CODEC_VIS_CHECK(measured.codecSeconds > 0 && decoder_output_matches(input, measured));
+				equal_samples(*decoded.image, *measured.image);
+
+				bytesOnly.hevcAnnexB.pop_back();
+				CODEC_VIS_CHECK(!decode_backend_preview(backend, bytesOnly).image);
+			}
+		}
+	}
+	std::cout << "PASS XEVE Baseline and Main, 10/12-bit, 4:2:0 and monochrome, including .evc reimport\n";
+}
 }
 
 int main(int argc,char** argv) {
 	try {
 		const auto backends=initial_encoder_backends(std::span<const VaapiDeviceInfo>{});
+		if (argc != 2 || std::stoull(argv[1]) == XEVE_EVC.value) {
+			const auto* backend = find_backend(backends, XEVE_EVC);
+			CODEC_VIS_CHECK(backend && backend->queryCapabilities().snapshot.available);
+			run_evc(*backend);
+		}
 		for(uint64_t id=16;id<=21;++id) {
 			if(argc==2 && std::stoull(argv[1])!=id) continue;
 			const auto* b=find_backend(backends,BackendId{id}); CODEC_VIS_CHECK(b && b->queryCapabilities().snapshot.available && b->decodePreview);

@@ -4,15 +4,11 @@ PREFIX=${CODEC_VIS_PREFIX:-/opt/codec-vis}
 SOURCES=${CODEC_VIS_SOURCES:-/opt/codec-vis-sources}
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib/x86_64-linux-gnu/pkgconfig"
 mkdir -p build dist
-python3 scripts/configure_avm_runtime.py "$SOURCES/avm/build-ci"
-packages='SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 SvtAv1Enc libva libva-drm avm libde265 dav1d dav2d charls libpng libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm vulkan wayland-client harfbuzz freetype2 fontconfig sdbus-c++ xkbcommon libjxr'
+packages='SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 xeve xevd SvtAv1Enc libva libva-drm svtav2 libde265 dav1d dav2d charls libpng libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm vulkan wayland-client harfbuzz freetype2 fontconfig sdbus-c++ xkbcommon libjxr'
 # This is a whitespace-separated fixed package list, not caller-provided code.
 # shellcheck disable=SC2086
 python3 scripts/static_link_flags.py $packages > build/static-link.flags
 flags=$(cat build/static-link.flags)
-# Keep the literal make variable reference: Make imports the matching real
-# AVM/TFLite archives from build/avm-runtime.mk (never the inference shims).
-flags+=' $(AVM_TFLITE_LIBS)'
 # libraw advertises -fopenmp even to consumers. Its runtime is linked explicitly
 # as libgomp.a, so do not let the compiler inject a shared OpenMP runtime.
 # shellcheck disable=SC2086

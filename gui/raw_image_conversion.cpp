@@ -11,6 +11,17 @@
 #include <vector>
 
 namespace codec_gui::gui {
+
+YuvCoefficients yuv_coefficients(MatrixCoefficients matrix) {
+	switch (matrix) {
+		case MatrixCoefficients::BT709: return {0.2126, 0.0722};
+		case MatrixCoefficients::BT470BG:
+		case MatrixCoefficients::BT601: return {0.299, 0.114};
+		case MatrixCoefficients::BT2020NonConstant: return {0.2627, 0.0593};
+		default: throw std::invalid_argument("unsupported or unspecified YUV matrix");
+	}
+}
+
 namespace {
 
 uint8_t clamp_byte(double value) {
@@ -48,16 +59,6 @@ YuvScale yuv_scale(const RawImage& image) {
 	return YuvScale{.yOffset=16.0 * scale, .cOffset=128.0 * scale, .yScale=219.0 * scale, .cScale=224.0 * scale};
 }
 
-void matrix_coefficients(const MatrixCoefficients matrix, double& kr, double& kb) {
-	if (matrix == MatrixCoefficients::BT2020NonConstant) {
-		kr = 0.2627;
-		kb = 0.0593;
-		return;
-	}
-	kr = 0.2126;
-	kb = 0.0722;
-}
-
 void primaries_luma_coefficients(const ColorPrimaries primaries, double& kr, double& kb) {
 	if (primaries == ColorPrimaries::BT2020) {
 		kr = 0.2627;
@@ -89,11 +90,11 @@ double transfer_to_linear(double value, TransferCharacteristics transfer) {
 		return value <= 0.5 ? (value * value) / 3.0 : (std::exp((value - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;
 	}
 	if (transfer == TransferCharacteristics::SRGB) {
-		return srgb_eotf(value);
+		return h273_srgb.decode(value);
 	}
 	if (transfer == TransferCharacteristics::Gamma22) return std::pow(value, 2.2);
 	if (transfer == TransferCharacteristics::Gamma28) return std::pow(value, 2.8);
-	return value < 0.081 ? value / 4.5 : std::pow((value + 0.099) / 1.099, 1.0 / 0.45);
+	return h273_bt709.decode(value);
 }
 
 double linear_to_srgb(double value) {
@@ -116,10 +117,10 @@ double linear_to_transfer(double value, TransferCharacteristics transfer) {
 	if (transfer == TransferCharacteristics::HLG) {
 		return value <= 1.0 / 12.0 ? std::sqrt(3.0 * value) : 0.17883277 * std::log(12.0 * value - 0.28466892) + 0.55991073;
 	}
-	if (transfer == TransferCharacteristics::SRGB) return linear_to_srgb(value);
+	if (transfer == TransferCharacteristics::SRGB) return h273_srgb.encode(std::min(value, 1.0));
 	if (transfer == TransferCharacteristics::Gamma22) return std::pow(value, 1.0 / 2.2);
 	if (transfer == TransferCharacteristics::Gamma28) return std::pow(value, 1.0 / 2.8);
-	return value < 0.018 ? 4.5 * value : 1.099 * std::pow(value, 0.45) - 0.099;
+	return h273_bt709.encode(value);
 }
 
 struct Rgb {
@@ -272,9 +273,8 @@ void yuv_sample_to_rgb(
 	const double yFull = std::clamp((static_cast<double>(yy) - scale.yOffset) / scale.yScale, 0.0, 1.0);
 	const double cbFull = (static_cast<double>(cb) - scale.cOffset) / scale.cScale;
 	const double crFull = (static_cast<double>(cr) - scale.cOffset) / scale.cScale;
-	double kr = 0.2126;
-	double kb = 0.0722;
-	matrix_coefficients(image.color.matrix, kr, kb);
+	const auto [kr,kb] = yuv_coefficients(image.color.matrix == MatrixCoefficients::Unspecified
+	                                      ? MatrixCoefficients::BT709 : image.color.matrix);
 	const double kg = 1.0 - kr - kb;
 	r = yFull + (2.0 - 2.0 * kr) * crFull;
 	b = yFull + (2.0 - 2.0 * kb) * cbFull;
@@ -306,6 +306,7 @@ std::array<double,9> linear_bt2020_matrix(ColorPrimaries primaries) {
 		case ColorPrimaries::DisplayP3: std::copy_n(rgb_to_xyz_matrix(primaries),9,primary.begin());break;
 		case ColorPrimaries::BT470M: primary={0.59898823694389935,0.16676361429603212,0.18470407581173995,0.29609802386054196,0.59329372296638228,0.11060825317307572,-0.00014058163411941716,0.063999778543494909,1.0251985538505031}; break;
 		case ColorPrimaries::BT470BG: primary={0.43055381332990234,0.34154980353055336,0.17835231019121595,0.22200430999823090,0.70665476592528287,0.071340924076486373,0.020182209999839152,0.12955337375296852,0.93932216700707061}; break;
+		case ColorPrimaries::SMPTE240: // Table 2: identical to code 6
 		case ColorPrimaries::BT601_525: primary={0.39352090365938974,0.36525807671760352,0.19167694667467830,0.21237636070506749,0.70105985692572281,0.086563782369209571,0.018739090650447113,0.11193392673603975,0.95838473337339147}; break;
 		case ColorPrimaries::Film: primary={0.53430846685194056,0.23025656759971272,0.18589089260001812,0.25082149720897579,0.68585422692867282,0.063324275862351093,-0.00021457397181764477,0.062230784093153378,1.0270415406385429}; break;
 		case ColorPrimaries::DCIP3: primary={0.45925165499198695,0.29579178750572255,0.19541248455396212,0.21515051246430858,0.70913363664987572,0.075715850885815658,0.00027200554373124446,0.046939514088582136,1.0418462311275651}; break;
@@ -335,7 +336,7 @@ LinearBt2020Image raw_image_to_linear_bt2020(const RawImage& image) {
 		double result=0;
 		switch(image.color.transfer) {
 			case TransferCharacteristics::Linear: return v;
-			case TransferCharacteristics::SRGB: return srgb_eotf(v);
+			case TransferCharacteristics::SRGB: return h273_srgb.decode(v);
 			case TransferCharacteristics::Gamma22: result=std::pow(a,2.2); break;
 			case TransferCharacteristics::Gamma28: result=std::pow(a,2.8); break;
 			case TransferCharacteristics::PQ: {
@@ -348,7 +349,7 @@ LinearBt2020Image raw_image_to_linear_bt2020(const RawImage& image) {
 			case TransferCharacteristics::BT709:
 			case TransferCharacteristics::BT601:
 			case TransferCharacteristics::BT2020_10:
-			case TransferCharacteristics::BT2020_12: result=a<0.081?a/4.5:std::pow((a+0.099)/1.099,1.0/0.45); break;
+			case TransferCharacteristics::BT2020_12: return h273_bt709.decode(v);
 			default: throw std::invalid_argument("unsupported metric input transfer");
 		}
 		return std::copysign(result,v);
@@ -357,13 +358,8 @@ LinearBt2020Image raw_image_to_linear_bt2020(const RawImage& image) {
 	for(auto& p:out.planes) p.resize(std::size_t(image.width)*image.height);
 	const int bps=bytes_per_sample(image.format);
 	const auto scale=yuv_scale(image);
-	double kr=0,kb=0;
-	if (!is_rgb(image.format) && !is_gray(image.format)) {
-		if (image.color.matrix==MatrixCoefficients::BT601) {kr=0.299;kb=0.114;}
-		else if(image.color.matrix==MatrixCoefficients::BT709 || image.color.matrix==MatrixCoefficients::BT2020NonConstant)
-			matrix_coefficients(image.color.matrix,kr,kb);
-		else throw std::invalid_argument("unsupported metric input YUV matrix");
-	}
+	const auto [kr,kb] = is_rgb(image.format) || is_gray(image.format)
+		? YuvCoefficients{} : yuv_coefficients(image.color.matrix);
 	const double maximum=max_sample_value(image.format);
 	// Bilinear, location-aware chroma reconstruction in the original signal
 	// domain. Avoid nearest-neighbour expansion or an 8-bit display conversion.
@@ -558,24 +554,7 @@ ComparisonImages normalize_comparison(const RawImage& reference, const RawImage&
 			options.target = color;
 			out = transform_raw_image(image, format, options);
 		} else {
-			// Limited-range code values scale by powers of two: 8-bit white
-			// 235 is 10-bit 940, not round(235 * 1023 / 255) == 943.
-			if (image.color.range == ColorRange::Limited && bit_depth(image.format) < bit_depth(format)) {
-				const RawImage planes = convert_raw_image_format(image, pixel_format_for(bit_depth(image.format), true));
-				out = convert_raw_image_format(planes, format);
-				const int shift = bit_depth(format) - bit_depth(image.format);
-				for (int plane = 0; plane < 3; ++plane) {
-					for (int y = 0; y < image.height; ++y) {
-						for (int x = 0; x < image.width; ++x) {
-							put_sample(out.planes[plane], x, y, bytes_per_sample(format),
-							           sample_at(planes.planes[plane], x, y, bytes_per_sample(planes.format)) << shift,
-							           max_sample_value(format));
-						}
-					}
-				}
-			} else {
-				out = convert_raw_image_format(image, format);
-			}
+			out = convert_raw_image_format(image, format);
 		}
 		out.color.chroma420Location.reset();
 		return out;
@@ -607,12 +586,18 @@ RawImage convert_raw_image_format(const RawImage& image, PixelFormat targetForma
 		out.planes[plane].bytes.resize(static_cast<std::size_t>(out.planes[plane].strideBytes) * static_cast<std::size_t>(h));
 	}
 	const int sourceBps = bytes_per_sample(image.format);
-	auto scale_depth = [&](uint64_t sample) -> uint32_t {
-		return static_cast<uint32_t>((sample * targetMaximum + sourceMaximum / 2u) / sourceMaximum);
+	// H.273 eqs. 27-38. Limited levels scale by powers of two.
+	// Full-range Cb/Cr scale about the integer midpoint, unlike Y or RGB.
+	auto scale_depth = [&](double sample, bool chroma) -> uint32_t {
+		if (image.color.range == ColorRange::Limited)
+			return quantize_sample(std::ldexp(sample, targetDepth - sourceDepth), targetMaximum);
+		const double offset = chroma ? double(1u << (sourceDepth - 1)) : 0.;
+		const double center = chroma ? double(1u << (targetDepth - 1)) : 0.;
+		return quantize_sample(center + (sample - offset) * targetMaximum / sourceMaximum, targetMaximum);
 	};
 	for (int y = 0; y < out.height; ++y) {
 		for (int x = 0; x < out.width; ++x) {
-			put_sample(out.planes[0], x, y, bps, scale_depth(source_sample(image, 0, x, y)), targetMaximum);
+			put_sample(out.planes[0], x, y, bps, scale_depth(source_sample(image, 0, x, y), false), targetMaximum);
 		}
 	}
 	if (!is_gray(targetFormat)) {
@@ -638,7 +623,7 @@ RawImage convert_raw_image_format(const RawImage& image, PixelFormat targetForma
 							++count;
 						}
 					}
-					put_sample(out.planes[plane], cx, cy, bps, scale_depth((sum + count / 2u) / count), targetMaximum);
+					put_sample(out.planes[plane], cx, cy, bps, scale_depth(double(sum) / count, !is_rgb(targetFormat)), targetMaximum);
 				}
 			}
 		}
@@ -714,12 +699,9 @@ RawImage transform_raw_image(const RawImage& image, PixelFormat targetFormat, co
 	targetScaleImage.format = targetFormat;
 	targetScaleImage.color = options.target;
 	const YuvScale targetScale = yuv_scale(targetScaleImage);
-	double sourceKr = 0.0;
-	double sourceKb = 0.0;
-	double targetKr = 0.0;
-	double targetKb = 0.0;
-	matrix_coefficients(image.color.matrix, sourceKr, sourceKb);
-	matrix_coefficients(options.target.matrix, targetKr, targetKb);
+	const auto [sourceKr,sourceKb] = is_rgb(image.format) || is_gray(image.format)
+		? YuvCoefficients{} : yuv_coefficients(image.color.matrix);
+	const auto [targetKr,targetKb] = yuv_coefficients(options.target.matrix);
 	const double sourceKg = 1.0 - sourceKr - sourceKb;
 	const double targetKg = 1.0 - targetKr - targetKb;
 	double sourceLumaKr = 0.0;

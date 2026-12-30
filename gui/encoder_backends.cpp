@@ -1,7 +1,9 @@
 #include "encoder_backends.hpp"
+#include "dav2d_bridge.h"
 #include "../codec_gui_x265.hpp"
 #include "../codec_gui_jpegxs.hpp"
 #include "../codec_gui_extra.hpp"
+#include "../codec_gui_xeve.hpp"
 #include "app_state.hpp"
 #include "preview_decoders.hpp"
 #include "scc_decode.hpp"
@@ -206,18 +208,23 @@ CapabilityResult query_uvg266_backend() {
 	);
 }
 
+CapabilityResult query_xeve_backend() {
+	return query_software_capabilities<query_xeve_parameters>(
+		"XEVE",
+		{.bitDepths={{.value="10", .label="10-bit"}, {.value="12", .label="12-bit"}}, .defaultBitDepth="10",
+		 .chromaFormats={{.value="420", .label="4:2:0"}, {.value="400", .label="Monochrome"}}, .defaultChroma="420",
+		 .colorPrimaries=true, .transfer=true, .matrix=true, .range=true, .toneMapping=true}
+	);
+}
+
 CapabilityResult query_av2_backend() {
-	if (const std::string error = av2_unavailable_reason(); !error.empty()) {
-		CapabilityResult result;
-		result.snapshot.implementation = "AVM AV2";
-		result.snapshot.available = false;
-		result.snapshot.error = error;
-		return result;
-	}
+	std::vector<EnumValue> chroma{{.value="420", .label="4:2:0"}};
+	if (codec_vis_dav2d_supports_chroma(422)) chroma.push_back({.value="422", .label="4:2:2"});
+	if (codec_vis_dav2d_supports_chroma(444)) chroma.push_back({.value="444", .label="4:4:4"});
 	return query_software_capabilities<query_av2_parameters>(
-		"AVM AV2",
+		"SVT-AV2",
 		{.bitDepths={{.value="8", .label="8-bit"}, {.value="10", .label="10-bit"}}, .defaultBitDepth="10",
-		 .chromaFormats={{.value="source", .label="Source"}, {.value="420", .label="4:2:0"}, {.value="422", .label="4:2:2"}, {.value="444", .label="4:4:4"}, {.value="400", .label="Monochrome"}}, .defaultChroma="source",
+		 .chromaFormats=std::move(chroma), .defaultChroma="420",
 		 .colorPrimaries=true, .transfer=true, .matrix=true, .range=true, .toneMapping=true}
 	);
 }
@@ -466,7 +473,7 @@ std::vector<EncoderBackend> initial_encoder_backends(std::span<const VaapiDevice
 	}
 	backends.insert(backends.end(), {
 		{.id=UVG266_VVC, .name="uvg266 VVC", .codec="VVC", .kind=BackendKind::Software, .queryCapabilities=query_uvg266_backend, .encode=encode_uvg266_still_image, .decodePreview=decode_vvc_preview, .summarizeParams=summarize_generic, .inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
-		{.id=AV2, .name="AVM AV2", .codec="AV2", .kind=BackendKind::Software, .queryCapabilities=query_av2_backend, .encode=encode_av2_still_image, .decodePreview=decode_av2_preview, .summarizeParams=summarize_generic, .inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
+		{.id=AV2, .name="SVT-AV2", .codec="AV2", .kind=BackendKind::Software, .queryCapabilities=query_av2_backend, .encode=encode_av2_still_image, .decodePreview=decode_av2_preview, .summarizeParams=summarize_generic, .inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
 		{.id=JPEGLS, .name="CharLS JPEG-LS", .codec="JPEG-LS", .kind=BackendKind::Software, .queryCapabilities=query_jpegls_backend, .encode=encode_jpegls_still_image, .decodePreview=decode_jpegls_preview, .summarizeParams=summarize_generic},
 		{.id=JPEG, .name="libjpeg JPEG", .codec="JPEG", .kind=BackendKind::Software, .queryCapabilities=query_jpeg_backend, .encode=encode_jpeg_still_image, .decodePreview=decode_jpeg_preview, .summarizeParams=summarize_generic},
 		{.id=JPEG2000, .name="OpenJPEG JPEG 2000", .codec="JPEG 2000", .kind=BackendKind::Software, .queryCapabilities=query_jpeg2000_backend, .encode=encode_jpeg2000_still_image, .decodePreview=decode_jpeg2000_preview, .summarizeParams=summarize_generic},
@@ -481,6 +488,7 @@ std::vector<EncoderBackend> initial_encoder_backends(std::span<const VaapiDevice
 		{.id=VPX_VP9,.name="libvpx VP9",.codec="VP9",.kind=BackendKind::Software,.queryCapabilities=query_vpx_vp9_backend,.encode=encode_vpx_vp9_still_image,.decodePreview=decode_vp9_preview,.summarizeParams=summarize_generic,.inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
 		{.id=SVT_VP9,.name="SVT-VP9",.codec="VP9",.kind=BackendKind::Software,.queryCapabilities=query_svt_vp9_backend,.encode=encode_svt_vp9_still_image,.decodePreview=decode_vp9_preview,.summarizeParams=summarize_generic},
 		{.id=RAV1E,.name="librav1e AV1",.codec="AV1",.kind=BackendKind::Software,.queryCapabilities=query_rav1e_backend,.encode=encode_rav1e_still_image,.decodePreview=decode_av1_preview,.summarizeParams=summarize_generic,.inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
+		{.id=XEVE_EVC, .name="XEVE EVC", .codec="EVC", .kind=BackendKind::Software, .queryCapabilities=query_xeve_backend, .encode=encode_xeve_still_image, .decodePreview=decode_evc_preview, .summarizeParams=summarize_generic, .inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
 	});
 	return backends;
 }

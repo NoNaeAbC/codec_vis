@@ -37,7 +37,7 @@ Failure times and errors are listed explicitly; they are not presented as succes
 decode performance. Cancellation takes effect between calls and preserves history.
 
 VVdeC uses native SIMD and automatic threads; dav1d uses automatic threads.
-Native libde265/libvpx/AVM adapters retain their existing single-thread policy,
+Native libde265/libvpx/dav2d adapters retain their existing single-thread policy,
 which is named in the selector. Libavcodec software adapters use library defaults.
 
 ## Energy

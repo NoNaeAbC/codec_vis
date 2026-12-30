@@ -17,13 +17,14 @@ export PKG_CONFIG_PATH
 LOCAL_LIBDIR ?= /usr/local/lib
 LOCAL_RUNPATH := -Wl,-rpath,$(LOCAL_LIBDIR)
 
-CODEC_PKGS := SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 SvtAv1Enc libva libva-drm avm libde265 dav1d dav2d charls libpng16 libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm
+CODEC_PKGS := SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 xeve xevd SvtAv1Enc libva libva-drm svtav2 libde265 dav1d dav2d charls libpng16 libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm
 GUI_PKGS := wayland-client vulkan harfbuzz freetype2 fontconfig sdbus-c++ xkbcommon
 XDG_SHELL_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 FRACTIONAL_SCALE_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/staging/fractional-scale/fractional-scale-v1.xml
 VIEWPORTER_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/viewporter/viewporter.xml
 COLOR_MANAGEMENT_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/staging/color-management/color-management-v1.xml
-WAYLAND_PROTOCOL_OBJS := build/color-management-v1-protocol.o build/xdg-shell-protocol.o build/fractional-scale-v1-protocol.o build/viewporter-protocol.o
+COLOR_REPRESENTATION_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/staging/color-representation/color-representation-v1.xml
+WAYLAND_PROTOCOL_OBJS := build/color-representation-v1-protocol.o build/color-management-v1-protocol.o build/xdg-shell-protocol.o build/fractional-scale-v1-protocol.o build/viewporter-protocol.o
 
 JXRLIB_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libjxr 2>/dev/null || echo -I/usr/include/jxrlib)
 JXRLIB_LIBS ?= $(shell $(PKG_CONFIG) --libs libjxr 2>/dev/null || echo -ljxrglue -ljpegxr)
@@ -31,11 +32,18 @@ JXRLIB_LIBS ?= $(shell $(PKG_CONFIG) --libs libjxr 2>/dev/null || echo -ljxrglue
 pkg_cflags = $(foreach pkg,$(1),$(shell $(PKG_CONFIG) --cflags $(pkg) 2>/dev/null))
 pkg_libs = $(foreach pkg,$(1),$(shell $(PKG_CONFIG) --libs $(pkg) 2>/dev/null))
 
-# Optional real AVM ML runtime, generated from the matching upstream build.
--include build/avm-runtime.mk
-
 CODEC_CFLAGS := $(call pkg_cflags,$(CODEC_PKGS)) $(JXRLIB_CFLAGS)
-CODEC_LIBS := $(call pkg_libs,$(CODEC_PKGS)) $(call pkg_libs,vulkan) $(JXRLIB_LIBS) $(AVM_TFLITE_LIBS) -ldl -lpthread $(LOCAL_RUNPATH)
+CODEC_LIBS := $(call pkg_libs,$(CODEC_PKGS)) $(call pkg_libs,vulkan) $(JXRLIB_LIBS) -ldl -lpthread $(LOCAL_RUNPATH)
+# Optional local static build for distributions shipping early dav2d snapshots.
+DAV2D_ARCHIVE := $(wildcard build/dav2d-local/src/libdav2d.a)
+ifneq ($(DAV2D_ARCHIVE),)
+CODEC_LIBS := $(subst -ldav2d,$(DAV2D_ARCHIVE),$(CODEC_LIBS))
+endif
+
+.PHONY: local-dav2d
+local-dav2d: | build
+	python3 scripts/build_local_dav2d.py
+
 GUI_CFLAGS := $(call pkg_cflags,$(GUI_PKGS))
 GUI_LIBS := $(call pkg_libs,$(GUI_PKGS))
 
@@ -47,7 +55,8 @@ METRIC_NATIVE_OBJS := build/metric_butteraugli.o build/metric_cvvdp.o build/metr
 METRIC_OBJS := build/gui_metrics.o build/gui_raw_image_conversion.o $(METRIC_NATIVE_OBJS)
 
 build/libcodec_vis_metrics.a: $(METRIC_OBJS)
-	$(AR) rcs $@ $^
+	printf '%s\n' 'create $@.tmp' $(foreach obj,$^,'addmod $(obj)') save end | $(AR) -M
+	mv $@.tmp $@
 
 build/metric_butteraugli.o: third_party/butteraugli/butteraugli.cc third_party/butteraugli/butteraugli.h | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fno-fast-math $(DEPFLAGS) -c -o $@ $<
@@ -65,15 +74,12 @@ CODEC_BACKEND_SRCS := \
 	codec_gui_svt_av1.cpp \
 	codec_gui_vaapi.cpp \
 	codec_gui_uvg266.cpp \
+	codec_gui_xeve.cpp \
 	codec_gui_av2.cpp \
 	codec_gui_still_formats.cpp \
 	codec_gui_jpegxs.cpp \
 	codec_gui_extra.cpp \
-	codec_gui_svt_vp9.cpp \
-	codec_avm_tflite_link_shims.cpp
-ifneq ($(strip $(AVM_TFLITE_LIBS)),)
-CODEC_BACKEND_SRCS := $(filter-out codec_avm_tflite_link_shims.cpp,$(CODEC_BACKEND_SRCS))
-endif
+	codec_gui_svt_vp9.cpp
 ROUNDTRIP_CODEC_OBJS := $(patsubst %.cpp,build/roundtrip_%.o,$(CODEC_BACKEND_SRCS))
 
 DAV2D_BRIDGE_OBJ := build/dav2d_bridge.o
@@ -155,6 +161,14 @@ build/color-management-v1-protocol.c: $(COLOR_MANAGEMENT_XML) | build
 	wayland-scanner private-code $< $@
 build/color-management-v1-protocol.o: build/color-management-v1-protocol.c build/color-management-v1-client-protocol.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GUI_CFLAGS) -Ibuild $(DEPFLAGS) -c -o $@ $<
+
+build/color-representation-v1-client-protocol.h: $(COLOR_REPRESENTATION_XML) | build
+	wayland-scanner client-header $< $@
+build/color-representation-v1-protocol.c: $(COLOR_REPRESENTATION_XML) | build
+	wayland-scanner private-code $< $@
+build/color-representation-v1-protocol.o: build/color-representation-v1-protocol.c build/color-representation-v1-client-protocol.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(GUI_CFLAGS) -Ibuild $(DEPFLAGS) -c -o $@ $<
+
 # Raw fonts and SPIR-V are objcopy objects in read-only ELF sections.
 OBJCOPY ?= objcopy
 UI_FONT ?= $(shell fc-match -f '%{file}' 'DejaVu Sans')
@@ -243,8 +257,8 @@ test_vaapi_discovery: build/test_vaapi_discovery
 build/test_vaapi_discovery: gui/test_vaapi_discovery.cpp gui/encoder_backends.cpp gui/raw_image_conversion.cpp $(PREVIEW_DECODER_SRCS) $(CODEC_BACKEND_SRCS) codec_gui_x265.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ gui/test_vaapi_discovery.cpp gui/encoder_backends.cpp gui/raw_image_conversion.cpp $(PREVIEW_DECODER_SRCS) $(CODEC_BACKEND_SRCS) $(CODEC_LIBS) $(LDFLAGS)
 
-build/test_encoder_backends: gui/test_encoder_backends.cpp gui/encoder_backends.cpp gui/raw_image_conversion.cpp $(PREVIEW_DECODER_SRCS) $(CODEC_BACKEND_SRCS) codec_gui_x265.hpp | build
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ gui/test_encoder_backends.cpp gui/encoder_backends.cpp gui/raw_image_conversion.cpp $(PREVIEW_DECODER_SRCS) $(CODEC_BACKEND_SRCS) $(CODEC_LIBS) $(LDFLAGS)
+build/test_encoder_backends: gui/test_encoder_backends.cpp build/gui_encoder_backends.o build/gui_raw_image_conversion.o build/gui_preview_decoders.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ $^ $(CODEC_LIBS) $(LDFLAGS)
 
 test_app_commands: build/test_app_commands
 	./build/test_app_commands
@@ -264,7 +278,7 @@ test_metrics: build/test_metrics
 
 
 build/test_metrics: gui/test_metrics.cpp $(METRIC_OBJS) gui/metrics.hpp codec_gui_x265.hpp | build
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ gui/test_metrics.cpp $(METRIC_OBJS) $(CODEC_LIBS) $(LDFLAGS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -pthread -o $@ gui/test_metrics.cpp $(METRIC_OBJS) $(LDFLAGS)
 
 test_image_ops: build/test_image_ops
 	./build/test_image_ops
@@ -275,7 +289,7 @@ build/test_image_ops: gui/test_image_ops.cpp gui/image_ops.cpp gui/raw_image_con
 test_signal_math: build/test_signal_math
 	./build/test_signal_math
 
-build/test_signal_math: gui/test_signal_math.cpp gui/signal_math.hpp gui/raw_image_conversion.hpp gui/raw_image_utils.hpp build/gui_raw_image_conversion.o | build
+build/test_signal_math: gui/test_signal_math.cpp gui/test_h273_vectors.hpp gui/signal_math.hpp gui/raw_image_conversion.hpp gui/raw_image_utils.hpp build/gui_raw_image_conversion.o | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fno-fast-math -o $@ gui/test_signal_math.cpp build/gui_raw_image_conversion.o $(LDFLAGS)
 
 test_raw_image_conversion: build/test_raw_image_conversion
@@ -329,7 +343,7 @@ build/gui_ui_interaction.o: gui/ui_interaction.cpp gui/ui_interaction.hpp gui/ap
 build/gui_ui_widgets.o: gui/ui_widgets.cpp gui/ui_widgets.hpp gui/app_state.hpp gui/layout.hpp gui/viewer_model.hpp gui/image_list_model.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) $(DEPFLAGS) -c -o $@ gui/ui_widgets.cpp
 
-build/gui_wayland_window.o: gui/wayland_window.cpp gui/wayland_window.hpp build/xdg-shell-client-protocol.h build/fractional-scale-v1-client-protocol.h build/viewporter-client-protocol.h build/color-management-v1-client-protocol.h | build
+build/gui_wayland_window.o: gui/wayland_window.cpp gui/wayland_window.hpp build/xdg-shell-client-protocol.h build/fractional-scale-v1-client-protocol.h build/viewporter-client-protocol.h build/color-management-v1-client-protocol.h build/color-representation-v1-client-protocol.h | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(GUI_CFLAGS) -Ibuild $(DEPFLAGS) -c -o $@ gui/wayland_window.cpp
 
 build/gui_render_vulkan.o: gui/render_vulkan.cpp gui/render_vulkan.hpp gui/raw_image_conversion.hpp gui/wayland_window.hpp gui/draw_list.hpp gui/text_atlas.hpp | build
@@ -353,8 +367,8 @@ build/gui_encoder_backends.o: gui/encoder_backends.cpp gui/encoder_backends.hpp 
 build/gui_preview_decoders.o: gui/preview_decoders.cpp gui/preview_decoders.hpp gui/encoder_backends.hpp gui/app_state.hpp codec_gui_x265.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) $(DEPFLAGS) -c -o $@ gui/preview_decoders.cpp
 
-$(DAV2D_BRIDGE_OBJ): gui/dav2d_bridge.c gui/dav2d_bridge.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(CODEC_CFLAGS) -c -o $@ gui/dav2d_bridge.c
+$(DAV2D_BRIDGE_OBJ): gui/dav2d_bridge.c gui/dav2d_bridge.h $(DAV2D_ARCHIVE) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(if $(DAV2D_ARCHIVE),-Ibuild/dav2d-src/include) $(CODEC_CFLAGS) -c -o $@ gui/dav2d_bridge.c
 
 build/gui_main.o: gui/main_gui.cpp gui/app_state.hpp gui/app_commands.hpp gui/draw_list.hpp gui/layout.hpp gui/render_vulkan.hpp gui/text_atlas.hpp gui/text_shaper.hpp gui/ui_interaction.hpp gui/wayland_window.hpp gui/viewer_model.hpp codec_gui_image_io.hpp gui/encoder_backends.hpp gui/encode_runner.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) $(GUI_CFLAGS) -Ibuild $(DEPFLAGS) -c -o $@ gui/main_gui.cpp
@@ -365,7 +379,7 @@ codec_vis_cli: main.cpp build/codec_gui_image_io.o build/gui_raw_image_conversio
 build/gui_embedded_energy_helper.o: gui/energy_access_helper.cpp gui/energy_access_protocol.hpp gui/energy_counter.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DCODEC_VIS_EMBED_ENERGY_HELPER $(DEPFLAGS) -c -o $@ $<
 
-codec_vis_gui: $(EMBEDDED_ASSETS) build/gui_embedded_energy_helper.o build/gui_workbench.o build/gui_ui_framework.o build/gui_energy_access.o build/gui_decoder_registry.o build/gui_decoder_runner.o $(METRIC_NATIVE_OBJS) build/gui_main.o build/gui_app_state.o build/gui_app_commands.o build/gui_platform_portal.o build/gui_encode_runner.o build/gui_metrics.o build/gui_image_ops.o build/gui_raw_image_conversion.o build/gui_viewer_model.o build/gui_layout.o build/gui_draw_list.o build/gui_ui_interaction.o build/gui_ui_widgets.o build/gui_wayland_window.o build/gui_render_vulkan.o build/gui_text_shaper.o build/gui_text_atlas.o $(WAYLAND_PROTOCOL_OBJS) build/codec_gui_image_io.o build/gui_encoder_backends.o build/gui_preview_decoders.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) | build/linearize.comp.spv build/compose.comp.spv
+codec_vis_gui: $(EMBEDDED_ASSETS) build/gui_embedded_energy_helper.o build/gui_workbench.o build/gui_ui_framework.o build/gui_energy_access.o build/gui_decoder_registry.o build/gui_decoder_runner.o build/gui_main.o build/gui_app_state.o build/gui_app_commands.o build/gui_platform_portal.o build/gui_encode_runner.o $(METRIC_OBJS) build/gui_image_ops.o build/gui_viewer_model.o build/gui_layout.o build/gui_draw_list.o build/gui_ui_interaction.o build/gui_ui_widgets.o build/gui_wayland_window.o build/gui_render_vulkan.o build/gui_text_shaper.o build/gui_text_atlas.o $(WAYLAND_PROTOCOL_OBJS) build/codec_gui_image_io.o build/gui_encoder_backends.o build/gui_preview_decoders.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) | build/linearize.comp.spv build/compose.comp.spv
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ $(filter-out %.mk,$^) $(CODEC_LIBS) $(GUI_LIBS) $(LDFLAGS)
 
 portable-bundle: codec_vis_cli codec_vis_gui
@@ -405,18 +419,15 @@ build/test_heif_import: gui/test_heif_import.cpp build/gui_decoder_registry.o bu
 test_additional_encoders: build/test_additional_encoders
 	./build/test_additional_encoders
 
-build/test_additional_encoders: gui/test_additional_encoders.cpp codec_gui_extra.hpp build/codec_gui_image_io.o build/gui_encoder_backends.o build/gui_preview_decoders.o build/gui_raw_image_conversion.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) | build
+build/test_additional_encoders: gui/test_additional_encoders.cpp codec_gui_extra.hpp gui/storage.hpp build/codec_gui_image_io.o build/gui_decoder_registry.o build/gui_encoder_backends.o build/gui_preview_decoders.o build/gui_raw_image_conversion.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ $(filter-out %.hpp,$^) $(CODEC_LIBS) $(LDFLAGS)
 
 test_codec_roundtrips: build/test_codec_roundtrips
 	python3 scripts/test_codec_roundtrips.py
 
 # Explicit GPU integration test; intentionally excluded from headless `test`.
-build/test_vaapi_workflow: $(METRIC_NATIVE_OBJS) gui/test_vaapi_workflow.cpp gui/encode_runner.hpp build/codec_gui_image_io.o build/gui_encode_runner.o build/gui_metrics.o build/gui_encoder_backends.o build/gui_preview_decoders.o build/gui_raw_image_conversion.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) $(MODEL_SRCS) | build
+build/test_vaapi_workflow: gui/test_vaapi_workflow.cpp gui/encode_runner.hpp build/codec_gui_image_io.o build/gui_encode_runner.o $(METRIC_OBJS) build/gui_encoder_backends.o build/gui_preview_decoders.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) $(MODEL_SRCS) | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) -o $@ $(filter-out %.hpp %.mk,$^) $(CODEC_LIBS) $(LDFLAGS)
-
-# Relink when a local real-runtime configuration is created or changed.
-codec_vis_cli codec_vis_gui build/test_encoder_backends build/test_vaapi_discovery build/test_app_commands build/test_encode_runner build/test_codec_roundtrips: $(wildcard build/avm-runtime.mk)
 
 .PHONY: test_jpegxs
 test: test_jpegxs
@@ -453,8 +464,8 @@ build/gui_ui_framework.o: gui/ui_framework.cpp gui/ui_framework.hpp gui/ui_geome
 build/test_ui_framework: gui/test_ui_framework.cpp gui/ui_framework.hpp gui/ui_render_frame.hpp gui/paint_scene.hpp build/gui_ui_framework.o | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ $(filter-out %.hpp,$^) $(LDFLAGS)
 
-build/gui_framework_lab: $(EMBEDDED_ASSETS) gui/framework_lab.cpp build/gui_ui_framework.o build/gui_render_vulkan.o build/gui_wayland_window.o build/gui_text_shaper.o build/gui_text_atlas.o build/gui_raw_image_conversion.o $(WAYLAND_PROTOCOL_OBJS) | build/linearize.comp.spv build/compose.comp.spv
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) $(GUI_CFLAGS) -o $@ $^ $(CODEC_LIBS) $(GUI_LIBS) $(LDFLAGS)
+build/gui_framework_lab: $(EMBEDDED_ASSETS) gui/framework_lab.cpp gui/test_h273_vectors.hpp build/gui_ui_framework.o build/gui_render_vulkan.o build/gui_wayland_window.o build/gui_text_shaper.o build/gui_text_atlas.o build/gui_raw_image_conversion.o $(WAYLAND_PROTOCOL_OBJS) | build/linearize.comp.spv build/compose.comp.spv
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CODEC_CFLAGS) $(GUI_CFLAGS) -o $@ $(filter-out %.hpp,$^) $(CODEC_LIBS) $(GUI_LIBS) $(LDFLAGS)
 
 
 build/test_live_preview: gui/test_live_preview.cpp build/gui_encode_runner.o build/gui_encoder_backends.o build/gui_preview_decoders.o $(DAV2D_BRIDGE_OBJ) $(SCC_DECODE_OBJS) $(ROUNDTRIP_CODEC_OBJS) build/codec_gui_image_io.o build/gui_app_state.o build/gui_viewer_model.o build/gui_layout.o $(METRIC_OBJS) | build

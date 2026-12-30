@@ -82,6 +82,7 @@ struct MatrixWeights {
 MatrixWeights preview_matrix_weights(MatrixCoefficients matrix) {
 	switch (matrix) {
 		case MatrixCoefficients::BT709: return {.kr=0.2126, .kb=0.0722};
+		case MatrixCoefficients::BT470BG:
 		case MatrixCoefficients::BT601: return {.kr=0.2990, .kb=0.1140};
 		case MatrixCoefficients::BT2020NonConstant: return {.kr=0.2627, .kb=0.0593};
 		default: throw std::invalid_argument("JPEG XL preview cannot reconstruct the selected YCbCr matrix");
@@ -317,7 +318,12 @@ PixelFormat hevc_pixel_format(const de265_image* picture) {
 	);
 }
 
-PixelAspectRatio hevc_pixel_aspect_ratio(const EncodedImage& encoded) {
+struct HevcDisplayInfo {
+    PixelAspectRatio sar;
+    std::optional<Chroma420SampleLocation> location;
+};
+
+HevcDisplayInfo hevc_display_info(const EncodedImage& encoded) {
     std::unique_ptr<GstH265Parser, decltype(&gst_h265_parser_free)> parser(gst_h265_parser_new(), gst_h265_parser_free);
     const auto* bytes = reinterpret_cast<const guint8*>(encoded.hevcAnnexB.data());
     guint offset = 0;
@@ -328,8 +334,18 @@ PixelAspectRatio hevc_pixel_aspect_ratio(const EncodedImage& encoded) {
         if (nal.type == GST_H265_NAL_SPS) {
             GstH265SPS sps{};
             if (gst_h265_parser_parse_sps(parser.get(), &nal, &sps, TRUE) == GST_H265_PARSER_OK &&
-                sps.vui_parameters_present_flag && sps.vui_params.par_n && sps.vui_params.par_d)
-                return PixelAspectRatio(sps.vui_params.par_n, sps.vui_params.par_d);
+                sps.vui_parameters_present_flag) {
+                HevcDisplayInfo info;
+                const auto& vui = sps.vui_params;
+                if (vui.par_n && vui.par_d) info.sar = PixelAspectRatio(vui.par_n, vui.par_d);
+                if (vui.chroma_loc_info_present_flag) {
+                    if (vui.chroma_sample_loc_type_top_field != vui.chroma_sample_loc_type_bottom_field ||
+                        vui.chroma_sample_loc_type_top_field > 5)
+                        throw std::invalid_argument("unsupported HEVC field chroma locations");
+                    info.location = Chroma420SampleLocation(vui.chroma_sample_loc_type_top_field);
+                }
+                return info;
+            }
         }
         const auto next = nal.offset + nal.size;
         if (next <= offset) break;
@@ -338,12 +354,13 @@ PixelAspectRatio hevc_pixel_aspect_ratio(const EncodedImage& encoded) {
     return {};
 }
 
-std::shared_ptr<const RawImage> copy_de265_picture(const de265_image* picture,const std::optional<ColorDescription>& context, PixelAspectRatio sar) {
+std::shared_ptr<const RawImage> copy_de265_picture(const de265_image* picture,const std::optional<ColorDescription>& context, const HevcDisplayInfo& display) {
 	auto image = std::make_shared<RawImage>();
-	image->pixelAspectRatio = sar;
+	image->pixelAspectRatio = display.sar;
 	image->width = de265_get_image_width(picture, 0);
 	image->height = de265_get_image_height(picture, 0);
 	image->format = hevc_pixel_format(picture);
+	if (is_420(image->format)) image->color.chroma420Location = display.location;
 	image->color.primaries = static_cast<ColorPrimaries>(de265_get_image_colour_primaries(picture));
 	image->color.transfer = static_cast<TransferCharacteristics>(de265_get_image_transfer_characteristics(picture));
 	image->color.matrix = static_cast<MatrixCoefficients>(de265_get_image_matrix_coefficients(picture));
@@ -1120,13 +1137,24 @@ static DecodeResult decode_ffmpeg_preview(const EncodedImage& encoded, AVCodecID
 		image->color.transfer = static_cast<TransferCharacteristics>(frame->color_trc);
 		image->color.matrix = static_cast<MatrixCoefficients>(frame->colorspace);
 		image->color.range = frame->color_range == AVCOL_RANGE_JPEG ? ColorRange::Full : ColorRange::Limited;
-		if (frame->chroma_location == AVCHROMA_LOC_LEFT) image->color.chroma420Location = Chroma420SampleLocation::LeftCenter;
-		if (frame->chroma_location == AVCHROMA_LOC_CENTER) image->color.chroma420Location = Chroma420SampleLocation::Center;
-		if (frame->chroma_location == AVCHROMA_LOC_TOPLEFT) image->color.chroma420Location = Chroma420SampleLocation::TopLeft;
+		if (is_420(image->format)) {
+			switch (frame->chroma_location) {
+				case AVCHROMA_LOC_LEFT: image->color.chroma420Location = Chroma420SampleLocation::LeftCenter; break;
+				case AVCHROMA_LOC_CENTER: image->color.chroma420Location = Chroma420SampleLocation::Center; break;
+				case AVCHROMA_LOC_TOPLEFT: image->color.chroma420Location = Chroma420SampleLocation::TopLeft; break;
+				case AVCHROMA_LOC_TOP: image->color.chroma420Location = Chroma420SampleLocation::TopCenter; break;
+				case AVCHROMA_LOC_BOTTOMLEFT: image->color.chroma420Location = Chroma420SampleLocation::BottomLeft; break;
+				case AVCHROMA_LOC_BOTTOM: image->color.chroma420Location = Chroma420SampleLocation::BottomCenter; break;
+				default: break;
+			}
+		}
 		const bool chroma420 = is_420(image->format);
 		const bool chroma422 = is_422(image->format);
         const int bytesPerSample = bytes_per_sample(image->format);
-        if(is_rgb(image->format)) {image->color.matrix=MatrixCoefficients::Identity;image->color.range=ColorRange::Full;}
+        if (is_rgb(image->format)) {
+            image->color.matrix = MatrixCoefficients::Identity;
+            if (frame->color_range == AVCOL_RANGE_UNSPECIFIED) image->color.range = ColorRange::Full;
+        }
         if(encoded.codedColor) {
             if(image->color.primaries==ColorPrimaries::Unspecified) image->color.primaries=encoded.codedColor->primaries;
             if(image->color.transfer==TransferCharacteristics::Unspecified) image->color.transfer=encoded.codedColor->transfer;
@@ -1251,7 +1279,7 @@ DecodeResult decode_hevc_preview(const EncodedImage& encoded) {
 		// Large still images can legitimately contain a slice larger than the
 		// default 16 MiB NAL limit. Bound it by the bytes already supplied by
 		// the caller; keep the independent image-size and SEI limits intact.
-		const auto sar = hevc_pixel_aspect_ratio(encoded);
+		const auto display = hevc_display_info(encoded);
 		auto limits = *de265_get_security_limits(decoder.get());
 		limits.max_NAL_size_bytes = std::max(limits.max_NAL_size_bytes,
 			static_cast<uint32_t>(encoded.hevcAnnexB.size()));
@@ -1272,14 +1300,14 @@ DecodeResult decode_hevc_preview(const EncodedImage& encoded) {
 			if (err == DE265_ERROR_IMAGE_BUFFER_FULL) {
 				if (const de265_image* picture = de265_get_next_picture(decoder.get())) {
 					const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-codecStart).count();
-					return {.image=copy_de265_picture(picture,encoded.codedColor,sar), .error={}, .codecSeconds=seconds};
+					return {.image=copy_de265_picture(picture,encoded.codedColor,display), .error={}, .codecSeconds=seconds};
 				}
 			} else {
 				checked_de265(err, "de265_decode");
 			}
 			if (const de265_image* picture = de265_get_next_picture(decoder.get())) {
 				const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-codecStart).count();
-				return {.image=copy_de265_picture(picture,encoded.codedColor,sar), .error={}, .codecSeconds=seconds};
+				return {.image=copy_de265_picture(picture,encoded.codedColor,display), .error={}, .codecSeconds=seconds};
 			}
 			if (more == 0) {
 				break;
@@ -1369,12 +1397,34 @@ DecodeResult decode_av2_preview(const EncodedImage& encoded) {
     if (encoded.hevcAnnexB.empty()) return {.image=nullptr, .error="AV2 encoded byte buffer is empty"};
     try {
         const IvfFrame frame = first_ivf_frame(encoded.hevcAnnexB, "AV02", "AV2");
-        // The installed dav2d crashes on valid monochrome flat/edge streams
-        // that the matching AVM decoder accepts. Decode coded bytes with AVM
-        // directly; a fallback cannot recover from a process-level crash.
-        double seconds;
-        auto image=decode_av2_reference_frame({reinterpret_cast<const std::byte*>(frame.data), frame.size},&seconds);
-        return {.image=std::move(image), .error={}, .codecSeconds=seconds};
+        CodecVisDav2dPicture picture{};
+        char error[256]{};
+        if (codec_vis_dav2d_decode(frame.data, frame.size, &picture, error, sizeof(error)) != 0)
+            throw std::runtime_error(error);
+        std::unique_ptr<CodecVisDav2dPicture, decltype(&codec_vis_dav2d_picture_free)>
+            guard(&picture, codec_vis_dav2d_picture_free);
+        auto image = std::make_shared<RawImage>();
+        image->width = picture.width;
+        image->height = picture.height;
+        if (picture.bit_depth != 8 && picture.bit_depth != 10)
+            throw std::runtime_error("Unsupported dav2d bit depth");
+        const bool high = picture.bit_depth == 10;
+        if (picture.subsampling == 422)
+            image->format = high ? PixelFormat::YUV422P10LE : PixelFormat::YUV422P8;
+        else
+            image->format = pixel_format_for(picture.bit_depth, picture.subsampling == 444);
+        image->color.primaries = static_cast<ColorPrimaries>(picture.color_primaries);
+        image->color.transfer = static_cast<TransferCharacteristics>(picture.transfer);
+        image->color.matrix = static_cast<MatrixCoefficients>(picture.matrix);
+        image->color.range = picture.full_range ? ColorRange::Full : ColorRange::Limited;
+        if (picture.subsampling == 420 && picture.chroma_position < 6)
+            image->color.chroma420Location = static_cast<Chroma420SampleLocation>(picture.chroma_position);
+        for (int p = 0; p < 3; ++p) {
+            image->planes[p].strideBytes = picture.strides[p];
+            const auto size = static_cast<std::size_t>(picture.strides[p]) * plane_height(*image, p);
+            image->planes[p].bytes.assign(picture.planes[p], picture.planes[p] + size);
+        }
+        return {.image=std::move(image), .error={}, .codecSeconds=picture.codec_seconds};
     } catch (const std::exception& error) {
         return {.image=nullptr, .error=error.what()};
     }

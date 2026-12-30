@@ -17,7 +17,7 @@ namespace codec_gui {
 	                           std::optional<double>* codecSeconds = nullptr);
 	inline std::vector<std::string> supported_input_extensions() {
 		return {".heif",".heic",".hif",".avif",".vvic",".png",".jpg",".jpeg",".jxl",".nef",".webp",".jls",".jp2",".j2k",".j2c",".jpc",
-			".jxr",".wdp",".hdp",".jxs",".ivf",".h264",".264",".avc",".h265",".265",".hevc",".h266",".266",".vvc"};
+			".jxr",".wdp",".hdp",".jxs",".ivf",".h264",".264",".avc",".h265",".265",".hevc",".h266",".266",".vvc",".evc"};
 	}
 	RawImage make_test_pattern();
 

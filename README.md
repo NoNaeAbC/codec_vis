@@ -1,6 +1,6 @@
 # codec_vis
 
-A Linux application for comparing codec output: inspect decoded images, vary encoder settings, and compare encoded size, quality scores, and encode/decode performance. Video codecs are used to encode individual images. Encoder families include H.264, HEVC, VVC, AV1, AV2, VP8/VP9, JPEG, JPEG-LS, JPEG 2000, JPEG XL, JPEG XR, JPEG XS, PNG, and WebP.
+A Linux application for comparing codec output: inspect decoded images, vary encoder settings, and compare encoded size, quality scores, and encode/decode performance. Video codecs are used to encode individual images. Encoder families include H.264, HEVC, VVC, EVC, AV1, AV2, VP8/VP9, JPEG, JPEG-LS, JPEG 2000, JPEG XL, JPEG XR, JPEG XS, PNG, and WebP.
 
 WARNING: This entire codebase is 100% written by GPT-5.5 without any human review.
 
@@ -10,11 +10,14 @@ GPT-5.5 refuses to test the code it writes and did not bother hooking up many en
 
 The GUI requires a native Wayland session with `color-management-v1` support for linear BT.2020, and a Vulkan driver that supports FP16 pass-through swapchains and storage-image rendering. It renders with compute shaders into a linear BT.2020 surface. The file picker uses the desktop portal.
 
+**HDR preview limits.** The GUI preserves highlights above 1 and negative components in the submitted pixels. It leaves Wayland luminance metadata unset. The default color volume covers only the 0–1 BT.2020 range, so the appearance of those highlights and out-of-gamut colors is compositor-dependent. See [display limits](docs/GUI_FRAMEWORK.md).
+
 To build, install:
 
 - A C++23-capable compiler, a C11 compiler, Make, and `pkg-config`.
-- `wayland-scanner`, the Wayland protocol XML files, and `glslc`.
+- `wayland-scanner`, Wayland protocol XML files including `color-management-v1` and `color-representation-v1`, and `glslc`.
 - The development libraries listed in `CODEC_PKGS` and `GUI_PKGS` in the [Makefile](Makefile), plus Little CMS and jxrlib. The current build links all listed codec libraries.
+- XEVE and XEVD built in Main profile mode, which includes support for both EVC profiles. The tested versions are XEVE 0.7.1 and XEVD 0.8.0.
 - libheif 1.23 or newer, with decoders for the container codecs you intend to import.
 - Python 3 for the test and dependency-configuration scripts.
 
@@ -35,11 +38,7 @@ Run without a filename to import an image through the GUI, or pass multiple file
 
 The executable embeds its shaders, UI fonts, and energy helper. You can rename it and run it from any working directory.
 
-If the installed AVM library needs TensorFlow Lite archives from its source build, configure the matching link dependencies before building:
-
-```sh
-python3 scripts/configure_avm_runtime.py /path/to/avm/build
-```
+AV2 uses SVT-AV2 v0.1 (`svtav2` via pkg-config) for 8- and 10-bit 4:2:0, 4:2:2 and 4:4:4 encoding and dav2d for preview and import. Lossless encoding and monochrome AV2 are unavailable. Early dav2d packages reject 4:2:2 and 4:4:4. Run `make local-dav2d` before the normal build to fetch and build the CI revision with Git, Meson, Ninja and NASM. This local copy lives under `build/` and is removed by `make clean`.
 
 ## Compare images
 
@@ -54,13 +53,15 @@ Zooming out uses trilinear mipmapping of the linear BT.2020 image. At 1:1 and wh
 
 Bit depth, chroma subsampling, and color conversion are part of the experiment. **Compare prepared input / decoded** in Metrics shows the application’s prepared image alongside the decoded result. The Metrics panel describes each score's reference and computation.
 
+Select **XEVE EVC** to encode a single intra picture in the Main or Baseline profile. It supports 10-bit and 12-bit 4:2:0 and monochrome output, with controls for QP, preset, and encoder threads. XEVD decodes previews and is available for decoder measurements.
+
 ## Anamorphic images
 
 Enter a sample width:height ratio in **Pixel AR** in the top bar. Valid ratios apply immediately to the selected source and subsequent imports. For example, use `4:3` for `image.nef`. Use `auto` to read embedded metadata (the default), or `1:1` to force square pixels. Existing encoded results retain their original interpretation; encode again to produce output with the changed SAR.
 
 The viewer displays rectangular pixels without resampling the imported image. Fit, actual-pixel view, zoom, pan, and pixel inspection account for the ratio; the stored width, height, and sample planes remain intact. Source cards show the applied SAR. Ratios are reduced to relatively prime integers and must fit 16-bit signaling fields.
 
-SAR is written and read back for x264 H.264, x265/kvazaar HEVC, VVenC/uvg266 VVC, JPEG (JFIF density), and PNG (pHYs). Both VVC paths signal H.274 clause 7 Extended_SAR with the aspect-ratio-present and constant flags set and `aspect_ratio_idc = 255`. Other encoder paths show a warning before encoding and record the loss of aspect-ratio signaling in the result configuration. This warning describes the current encoder implementation, including formats whose metadata support has not yet been implemented here.
+SAR is written and read back for x264 H.264, x265/kvazaar HEVC, VVenC/uvg266 VVC, XEVE EVC, JPEG (JFIF density), and PNG (pHYs). Both VVC paths signal H.274 clause 7 Extended_SAR with the aspect-ratio-present and constant flags set and `aspect_ratio_idc = 255`. Other encoder paths show a warning before encoding and record the loss of aspect-ratio signaling in the result configuration. This warning describes the current encoder implementation, including formats whose metadata support has not yet been implemented here.
 
 Run `make test_anamorphic` to check bitstream signaling and re-import, including the five explicit VVC VUI fields.
 
@@ -71,6 +72,7 @@ Run `make test_anamorphic` to check bitstream signaling and re-import, including
 | Still images | PNG, JPEG, JPEG-LS, JPEG 2000, JPEG XL, JPEG XR, JPEG XS, WebP, and Nikon NEF |
 | HEIF containers | HEIF/HEIC/HIF, AVIF, and VVIC; imports the primary image using libheif. Grid primary images are rejected. Codec support depends on installed libheif decoders. |
 | Elementary video streams | H.264, HEVC, and VVC Annex B; imports the first decoded frame |
+| EVC elementary streams | Length-prefixed `.evc` files in 10-bit or 12-bit 4:2:0 or monochrome. Imports the first decoded frame. |
 | IVF | AV1, AV2, VP8, and VP9; imports the first decoded frame |
 
 Import notes and Configuration describe color interpretation and conversions. Alpha is not retained.
@@ -84,7 +86,7 @@ make -j4 codec_vis_cli
 ./codec_vis_cli --help
 ```
 
-The CLI is an encoding harness. Its default run executes a preset codec batch and writes fixed output filenames in the current directory. Its help lists the dedicated VA-API AV1 mode and parameters.
+The CLI is an encoding harness. Its default run executes a preset codec batch and writes fixed output filenames in the current directory, including `file.evc` from XEVE. Its help lists the dedicated VA-API AV1 mode and parameters.
 
 ## Tests
 
@@ -100,11 +102,11 @@ The [Linux executable workflow](https://github.com/NoNaeAbC/codec_vis/actions/wo
 
 Download that file, make it executable, and run it from any directory. No compiler, build tree, launcher, extraction step, sibling libraries, or external asset files are needed. Rename it freely. `--check-assets` verifies the embedded shaders and fonts without a display.
 
-Software codecs and their runtimes are linked from static archives, including real AVM/TFLite and VVdeC. Fonts and SPIR-V are embedded with `objcopy` in aligned, read-only ELF sections. Energy authorization dispatches to a helper mode in the same executable. Vulkan, VA-API, libdrm, glibc, and the matching GPU drivers come from the host. The GUI retains its requirement for color-management-v1 and FP16 pass-through presentation on Wayland. Polkit is optional for privileged energy measurements.
+Software codecs and their runtimes are linked from static archives, including SVT-AV2 and VVdeC. Fonts and SPIR-V are embedded with `objcopy` in aligned, read-only ELF sections. Energy authorization dispatches to a helper mode in the same executable. Vulkan, VA-API, libdrm, glibc, and the matching GPU drivers come from the host. The GUI retains its requirement for color-management-v1 and FP16 pass-through presentation on Wayland. Polkit is optional for privileged energy measurements.
 
-CI audits ELF dependencies and rejects a codec shared library or an RPATH/RUNPATH. It tests the renamed executable outside the checkout with system fonts disabled, and runs real VVC/AV2 encode/decode round-trips. The build manifest records the compiler, distro packages, source revisions, and checksum. Dependency source builds are cached incrementally. The publishing job runs only after those checks pass.
+CI audits ELF dependencies and rejects a codec shared library or an RPATH/RUNPATH. It tests the renamed executable outside the checkout with system fonts disabled, and runs software codec round-trips including EVC, VVC, and AV2. The build manifest records the compiler, distro packages, source revisions, and checksum. Dependency source builds are cached incrementally. The publishing job runs only after those checks pass.
 
-The [tested development versions](packaging/ci/tested-system-versions.txt) are the reference for dependency selection. In particular, CI uses FFmpeg 9.0.2 to match the tested system and pins the tested AVM revision. Local builds continue to discover installed dependencies through `pkg-config`; the CI manifest does not override them.
+The [tested development versions](packaging/ci/tested-system-versions.txt) are the reference for dependency selection. In particular, CI uses FFmpeg 9.0.2 to match the tested system and pins the SVT-AV2 v0.1 revision. Local builds continue to discover installed dependencies through `pkg-config`; the CI manifest does not override them.
 
 To reproduce the CI build in a disposable Arch environment with the same pinned image and snapshot:
 

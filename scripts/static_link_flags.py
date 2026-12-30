@@ -10,7 +10,8 @@ import sys
 
 packages = sys.argv[1:]
 flags = shlex.split(subprocess.check_output(['pkg-config', '--static', '--libs', *packages], text=True))
-dynamic = {'vulkan', 'va', 'va-drm', 'drm'}
+# libm uses private glibc loader symbols on x86-64.
+dynamic = {'vulkan', 'va', 'va-drm', 'drm', 'm'}
 result = ['-Wl,--start-group']
 for flag in flags:
     if flag in {'-lstdc++', '-lgcc', '-lgcc_s'}:

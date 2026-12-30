@@ -101,10 +101,12 @@ std::vector<ImageDecoder> image_decoder_candidates(const ImageDecodeInput &input
 	}
 	if (input.codec == "VVC")
 		native("vvdec", "VVdeC", decode_vvc_preview);
+	if (input.codec == "EVC")
+		native("xevd", "XEVD (1 thread)", decode_evc_preview);
 	if (input.codec == "AV1")
 		native("dav1d", "dav1d", decode_av1_preview);
 	if (input.codec == "AV2")
-		native("avm", "AVM reference (1 thread)", decode_av2_preview);
+		native("dav2d", "dav2d (1 thread)", decode_av2_preview);
 	if (input.codec == "VP8")
 		native("vpx8", "libvpx VP8 (1 thread)", decode_vp8_preview);
 	if (input.codec == "VP9")

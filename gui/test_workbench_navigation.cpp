@@ -577,6 +577,7 @@ int main() {
 		f.frame(); f.click("task.2");
 		CHECK(f.text("42.12500"));
 		CHECK(f.text("Scores vs original: source.266"));
+		CHECK(!f.text("VMAF"));
 		CHECK(!f.text("fixed peak")); // Methodology stays available without occupying the score view.
 		const auto reference = result->encoded->metricReference;
 		f.click("metrics.input");

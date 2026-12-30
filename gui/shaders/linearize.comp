@@ -35,12 +35,13 @@ vec3 eotf(vec3 v) {
     vec3 a=abs(v),r;
     uint tf=p.layoutInfo.w;
     if(tf==8u)return v;
-    if(tf==13u)r=mix(pow((a+.055)/1.055,vec3(2.4)),a/12.92,lessThanEqual(a,vec3(.04045)));
+    // H.273 §8.2 continuous joins, as in signal_math.hpp.
+    if(tf==13u)r=mix(pow((a+.05501071895)/1.05501071895,vec3(2.4)),a/12.92,lessThan(a,vec3(.03929337068)));
     else if(tf==4u)r=pow(a,vec3(2.2));
     else if(tf==5u)r=pow(a,vec3(2.8));
     else if(tf==16u){vec3 q=pow(a,vec3(1./78.84375));r=pow(max(q-.8359375,0.)/(18.8515625-18.6875*q),vec3(1./.1593017578125))*(10000./203.);}
     else if(tf==18u)r=mix((exp((a-.55991073)/.17883277)+.28466892)/12.,a*a/3.,lessThanEqual(a,vec3(.5)));
-    else r=mix(pow((a+.099)/1.099,vec3(1./.45)),a/4.5,lessThan(a,vec3(.081)));
+    else r=mix(pow((a+.09929682681)/1.09929682681,vec3(1./.45)),a/4.5,lessThan(a,vec3(.08124285830)));
     return sign(v)*r;
 }
 void main() {

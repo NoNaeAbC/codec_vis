@@ -1,4 +1,5 @@
 #include "codec_gui_x265.hpp"
+#include "codec_gui_xeve.hpp"
 #include "codec_gui_image_io.hpp"
 #include "gui/raw_image_conversion.hpp"
 #include "libraw_const.h"
@@ -805,19 +806,10 @@ int main(int argc, char **argv) try {
 
 	dump_to_file("file_uvg266.h266", encoded_uvg266.hevcAnnexB);
 
-		codec_gui::EncodedImage const encoded_av2 = codec_gui::encode_av2_still_image(
-				image, std::array{
-							   codec_gui::EncoderParam{.name="cpu-used", .value=int64_t{9}},
-							   codec_gui::EncoderParam{.name="qp", .value=int64_t{128}},
-							   codec_gui::EncoderParam{.name="enable-cdef", .value=true},
-							   codec_gui::EncoderParam{.name="enable-restoration", .value=true},
-							   codec_gui::EncoderParam{.name="enable-intrabc", .value=false},
-							   codec_gui::EncoderParam{.name="enable-rect-partitions", .value=false},
-							   codec_gui::EncoderParam{.name="enable-1to4-partitions", .value=false},
-							   codec_gui::EncoderParam{.name="min-partition-size", .value=int64_t{64}},
-							   codec_gui::EncoderParam{.name="max-partition-size", .value=int64_t{128}},
-					   });
+	const auto encoded_evc = codec_gui::encode_xeve_still_image(image, {});
+	dump_to_file("file.evc", encoded_evc.hevcAnnexB);
 
+	const auto encoded_av2 = codec_gui::encode_av2_still_image(image, {});
 	dump_to_file("file.av2", encoded_av2.hevcAnnexB);
 	return 0;
 } catch (const std::exception& e) {

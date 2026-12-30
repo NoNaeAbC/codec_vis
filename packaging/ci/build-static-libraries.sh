@@ -96,6 +96,9 @@ install -m644 "$SOURCES/arch/systemd/build-static/libsystemd.a" "$PREFIX/lib/"
 # systemd's installed public .pc omits the private dependencies of its archive.
 # Supply the static library's enabled capability dependency explicitly.
 printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=/usr/include\nName: libsystemd\nDescription: systemd client library\nVersion: 262.1\nLibs: -L${libdir} -lsystemd\nLibs.private: -lcap -lrt\nCflags: -I${includedir}\n' "$PREFIX" > "$PREFIX/lib/pkgconfig/libsystemd.pc"
+# x265 detects libnuma from the system, which ships only the shared library.
+source_package numactl
+autotools_static numactl
 source_package x265
 for depth in 10 12; do
   extra=(); [[ "$depth" != 12 ]] || extra=(-DMAIN12=ON)
@@ -161,7 +164,8 @@ source_package heif libheif
 cmake_static heif -DWITH_EXAMPLES=OFF -DENABLE_PLUGIN_LOADING=OFF \
   -DWITH_LIBDE265=ON -DWITH_LIBDE265_PLUGIN=OFF -DWITH_DAV1D=ON -DWITH_DAV1D_PLUGIN=OFF \
   -DWITH_VVDEC=ON -DWITH_VVDEC_PLUGIN=OFF -DWITH_AOM_ENCODER=OFF -DWITH_AOM_DECODER=OFF \
-  -DWITH_X265=OFF -DWITH_RAV1E=OFF -DWITH_SvtEnc=OFF -DWITH_GDK_PIXBUF=OFF -DWITH_LIBSHARPYUV=OFF
+  -DWITH_OpenH264_DECODER=OFF -DWITH_X265=OFF -DWITH_RAV1E=OFF -DWITH_SvtEnc=OFF \
+  -DWITH_GDK_PIXBUF=OFF -DWITH_LIBSHARPYUV=OFF
 # cargo-c emits the complete Rust runtime into the archive and installs its .pc.
 if [[ ! -d "$SOURCES/rav1e/.git" ]]; then git clone --depth 1 --branch v0.8.1 https://github.com/xiph/rav1e.git "$SOURCES/rav1e"; fi
 (cd "$SOURCES/rav1e"; cargo cinstall --release --library-type staticlib --prefix "$PREFIX" --libdir lib)

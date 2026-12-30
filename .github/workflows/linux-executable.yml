@@ -37,7 +37,7 @@ jobs:
         id: toolchain
         shell: bash
         run: echo "key=$(pacman -Q | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Cache pinned codec archives and real AVM runtime
+      - name: Cache pinned codec archives
         id: deps
         uses: actions/cache/restore@v4
         with:

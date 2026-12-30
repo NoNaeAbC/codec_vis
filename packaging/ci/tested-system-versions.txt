@@ -8,10 +8,12 @@ libheif 1.23.6
 libvvenc 1.15.0-dev
 libvvdec 3.3.0-dev
 uvg266 0.8.1
+xeve 0.7.1
+xevd 0.8.0
 SvtAv1Enc 4.2.0
 libva 1.24.0
 libva-drm 1.24.0
-avm 2.0.0
+svtav2 0.1.0
 libde265 1.1.3
 dav1d 1.5.4
 dav2d 0.0.1

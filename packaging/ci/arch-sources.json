@@ -187,6 +187,13 @@
     "recipe_commit": "292da933d36a1b42fb78f1e34f027b2e0c373bd5",
     "version": "1.13.2-1"
   },
+  "numactl": {
+    "hash": "sha512:a9aa93bdc6333b620c10ff3573d6ff645ab54beece75e67be8cdddb27d062cc56cea34db342005a171877f85f05eb1d24e43f8466be907ba3b7c8b1f897cd954",
+    "package": "numactl",
+    "recipe_commit": "f879ed0af47dfdb4665a9719b6a9359b9f01ec4f",
+    "url": "https://github.com/numactl/numactl/archive/refs/tags/v2.0.19.tar.gz",
+    "version": "2.0.19-1"
+  },
   "openjpeg2": {
     "hash": "sha256:a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a",
     "package": "openjpeg2",

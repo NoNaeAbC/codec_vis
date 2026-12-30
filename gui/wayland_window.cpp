@@ -5,6 +5,7 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "color-management-v1-client-protocol.h"
+#include "color-representation-v1-client-protocol.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -51,6 +52,10 @@ struct WaylandWindow::Impl {
     uint32_t colorFeatures=0;
     bool colorLinear=false,color2020=false,colorPerceptual=false,colorReady=false;
     std::string colorError;
+	bool colorDone = false;
+	wp_color_representation_manager_v1* representationManager = nullptr;
+	wp_color_representation_surface_v1* representationSurface = nullptr;
+	bool representationDone = false, identityFull = false, premultiplied = false;
 	xdg_wm_base* wmBase = nullptr;
 	wl_data_device_manager* dataDeviceManager = nullptr;
 	wp_fractional_scale_manager_v1* fractionalScaleManager = nullptr;
@@ -172,15 +177,40 @@ void color_tf(void* data,wp_color_manager_v1*,uint32_t value){
 void color_primaries(void* data,wp_color_manager_v1*,uint32_t value){
     if(value==WP_COLOR_MANAGER_V1_PRIMARIES_BT2020)static_cast<WaylandWindow::Impl*>(data)->color2020=true;
 }
-void color_done(void*,wp_color_manager_v1*){}
+void color_done(void* data,wp_color_manager_v1*) {
+	static_cast<WaylandWindow::Impl*>(data)->colorDone = true;
+}
 const wp_color_manager_v1_listener ColorManagerListener{
     .supported_intent=color_intent,.supported_feature=color_feature,.supported_tf_named=color_tf,
     .supported_primaries_named=color_primaries,.done=color_done};
 void color_failed(void* data,wp_image_description_v1*,uint32_t,const char* message){
-    static_cast<WaylandWindow::Impl*>(data)->colorError=message?message:"image description rejected";
+    static_cast<WaylandWindow::Impl*>(data)->colorError=message && *message ? message : "image description rejected";
 }
 void color_ready(void* data,wp_image_description_v1*,uint32_t){static_cast<WaylandWindow::Impl*>(data)->colorReady=true;}
-const wp_image_description_v1_listener ColorDescriptionListener{.failed=color_failed,.ready=color_ready};
+// We bind version 1 even on newer compositors, so the event is ready, not ready2.
+const wp_image_description_v1_listener ColorDescriptionListener = [] {
+	wp_image_description_v1_listener listener{};
+	listener.failed = color_failed;
+	listener.ready = color_ready;
+	return listener;
+}();
+
+// These are Wayland enum values for the composited FP16 buffer. Source
+// H.273 coefficients, range and chroma position were applied before blending.
+constexpr auto Identity = WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY;
+constexpr auto Full = WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL;
+constexpr auto Premultiplied = WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL;
+const wp_color_representation_manager_v1_listener RepresentationListener{
+	.supported_alpha_mode = [](void* data, wp_color_representation_manager_v1*, uint32_t mode) {
+		if (mode == Premultiplied) static_cast<WaylandWindow::Impl*>(data)->premultiplied = true;
+	},
+	.supported_coefficients_and_ranges = [](void* data, wp_color_representation_manager_v1*, uint32_t matrix, uint32_t range) {
+		if (matrix == Identity && range == Full) static_cast<WaylandWindow::Impl*>(data)->identityFull = true;
+	},
+	.done = [](void* data, wp_color_representation_manager_v1*) {
+		static_cast<WaylandWindow::Impl*>(data)->representationDone = true;
+	},
+};
 
 void registry_global(void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t) {
 	auto& impl = *static_cast<WaylandWindow::Impl*>(data);
@@ -188,7 +218,11 @@ void registry_global(void* data, wl_registry* registry, uint32_t name, const cha
 	if(iface==wp_color_manager_v1_interface.name){
         impl.colorManager=static_cast<wp_color_manager_v1*>(wl_registry_bind(registry,name,&wp_color_manager_v1_interface,1));
         wp_color_manager_v1_add_listener(impl.colorManager,&ColorManagerListener,&impl);
-    } else if (iface == wl_compositor_interface.name) {
+	} else if (iface == wp_color_representation_manager_v1_interface.name) {
+		impl.representationManager = static_cast<wp_color_representation_manager_v1*>(
+			wl_registry_bind(registry, name, &wp_color_representation_manager_v1_interface, 1));
+		wp_color_representation_manager_v1_add_listener(impl.representationManager, &RepresentationListener, &impl);
+	} else if (iface == wl_compositor_interface.name) {
 		impl.compositor = static_cast<wl_compositor*>(wl_registry_bind(registry, name, &wl_compositor_interface, 4));
 	} else if (iface == xdg_wm_base_interface.name) {
 		impl.wmBase = static_cast<xdg_wm_base*>(wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
@@ -620,7 +654,7 @@ WaylandWindow WaylandWindow::create(int width, int height, const char* title) {
 		impl->registry = wl_display_get_registry(impl->display);
 		require(impl->registry != nullptr, "Wayland registry unavailable");
 		wl_registry_add_listener(impl->registry, &RegistryListener, impl);
-		wl_display_roundtrip(impl->display);
+		require(wl_display_roundtrip(impl->display) >= 0, "Wayland registry discovery failed");
 		require(impl->compositor != nullptr, "Wayland compositor interface unavailable");
 		require(impl->wmBase != nullptr, "xdg_wm_base interface unavailable");
 		xdg_wm_base_add_listener(impl->wmBase, &WmBaseListener, impl);
@@ -631,7 +665,17 @@ WaylandWindow WaylandWindow::create(int width, int height, const char* title) {
 		impl->surface = wl_compositor_create_surface(impl->compositor);
 		require(impl->surface != nullptr, "Wayland surface creation failed");
         require(impl->colorManager!=nullptr,"Wayland compositor lacks color-management-v1; cannot declare linear BT.2020");
-        require(wl_display_roundtrip(impl->display)>=0,"Wayland color capability discovery failed");
+		require(wl_display_roundtrip(impl->display) >= 0 && impl->colorDone &&
+		        (!impl->representationManager || impl->representationDone), "Wayland color capability discovery failed");
+		if (impl->identityFull) {
+			impl->representationSurface = wp_color_representation_manager_v1_get_surface(
+				impl->representationManager, impl->surface);
+			wp_color_representation_surface_v1_set_coefficients_and_range(impl->representationSurface, Identity, Full);
+			// The swapchain is opaque. The protocol default also matches
+			// premultiplied electrical alpha when this mode isn't advertised.
+			if (impl->premultiplied)
+				wp_color_representation_surface_v1_set_alpha_mode(impl->representationSurface, Premultiplied);
+		}
         require((impl->colorFeatures&(1u<<WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC)) &&
             impl->colorLinear && impl->color2020 && impl->colorPerceptual,
             "Wayland compositor does not support linear BT.2020");
@@ -641,6 +685,8 @@ WaylandWindow WaylandWindow::create(int width, int height, const char* title) {
         wp_image_description_creator_params_v1_set_tf_named(creator,WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR);
         // Relative linear signal. Do not prescribe display luminance, reference
         // white brightness, mastering luminance, or content light levels.
+        // ext_linear accepts all finite values, but the default target
+        // volume only defines BT.2020 colorimetry inside the unit cube.
         impl->colorDescription=wp_image_description_creator_params_v1_create(creator);
         wp_image_description_v1_add_listener(impl->colorDescription,&ColorDescriptionListener,impl);
         while(!impl->colorReady && impl->colorError.empty())
@@ -666,7 +712,7 @@ WaylandWindow WaylandWindow::create(int width, int height, const char* title) {
 		xdg_toplevel_add_listener(impl->toplevel, &ToplevelListener, impl);
 		xdg_toplevel_set_title(impl->toplevel, title == nullptr ? "codec_vis" : title);
 		wl_surface_commit(impl->surface);
-		wl_display_roundtrip(impl->display);
+		require(wl_display_roundtrip(impl->display) >= 0, "Wayland initial surface commit failed");
 	} catch (...) {
 		WaylandWindow const cleanup(impl);
 		throw;
@@ -842,6 +888,8 @@ void WaylandWindow::reset() {
 	if (impl_->xdgSurface != nullptr) {
 		xdg_surface_destroy(impl_->xdgSurface);
 	}
+	if (impl_->representationSurface) wp_color_representation_surface_v1_destroy(impl_->representationSurface);
+	if (impl_->representationManager) wp_color_representation_manager_v1_destroy(impl_->representationManager);
     if(impl_->colorSurface)wp_color_management_surface_v1_destroy(impl_->colorSurface);
     if(impl_->colorDescription)wp_image_description_v1_destroy(impl_->colorDescription);
     if(impl_->colorManager)wp_color_manager_v1_destroy(impl_->colorManager);

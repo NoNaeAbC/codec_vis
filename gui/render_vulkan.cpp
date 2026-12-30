@@ -335,10 +335,8 @@ LinearizeParameters linearize_parameters(const RawImage& raw) {
         p.chroma[2]=loc%2?.5f:0.f;p.chroma[3]=loc>=4?1.f:loc>=2?0.f:.5f;
     }
     if(!is_rgb(raw.format)&&!is_gray(raw.format)){
-        if(raw.color.matrix==MatrixCoefficients::BT601){p.luma[0]=.299f;p.luma[1]=.114f;}
-        else if(raw.color.matrix==MatrixCoefficients::BT709){p.luma[0]=.2126f;p.luma[1]=.0722f;}
-        else if(raw.color.matrix==MatrixCoefficients::BT2020NonConstant){p.luma[0]=.2627f;p.luma[1]=.0593f;}
-        else throw std::invalid_argument("unsupported preview YUV matrix");
+        const auto [kr,kb]=yuv_coefficients(raw.color.matrix);
+        p.luma[0]=float(kr);p.luma[1]=float(kb);
     }
     const auto matrix=linear_bt2020_matrix(raw.color.primaries);
     for(int i=0;i<3;++i){p.row0[i]=float(matrix[i]);p.row1[i]=float(matrix[3+i]);p.row2[i]=float(matrix[6+i]);}

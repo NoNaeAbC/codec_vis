@@ -2,6 +2,7 @@
 #include "raw_image_conversion.hpp"
 #include "raw_image_utils.hpp"
 #include "test_check.hpp"
+#include "test_h273_vectors.hpp"
 
 #include <cstdio>
 
@@ -43,7 +44,7 @@ void check_ingress(int depth, TransferCharacteristics transfer, ColorRange range
 	for (uint32_t q = 0; q <= maximum; ++q) {
 		for (int p = 0; p < 3; ++p) {
 			const double value = linear.planes[p][q];
-			const double signal = transfer == TransferCharacteristics::SRGB ? srgb_inverse_eotf(value) : value;
+			const double signal = transfer == TransferCharacteristics::SRGB ? h273_srgb.encode(value) : value;
 			const uint32_t expected = rgb ? ((q + p) & maximum) : q;
 			CODEC_VIS_CHECK(quantize_sample(signal * scale + offset, maximum) == expected);
 		}
@@ -83,6 +84,18 @@ void check_depth(int depth) {
 } // namespace
 
 int main() {
+	for (const auto& pixel : test::h273Pixels) {
+		const auto linear = raw_image_to_linear_bt2020(pixel.image());
+		for (int c = 0; c < 3; ++c) {
+			const double expected = pixel.expected[c];
+			const double actual = linear.planes[c][linear.width + 1];
+			if (!std::isfinite(actual) || std::abs(actual - expected) > 2e-7 * std::max(1., std::abs(expected))) {
+				std::fprintf(stderr, "H.273 %d/%d/%d channel %d: %.10g expected %.10g\n",
+				             pixel.primaries, pixel.transfer, pixel.matrix, c, actual, expected);
+				return 1;
+			}
+		}
+	}
 	for (int depth : {8, 10, 12, 14, 16}) check_depth(depth);
 	CODEC_VIS_CHECK(dequantize_unorm(0, 255) == 0);
 	CODEC_VIS_CHECK(dequantize_unorm(255, 255) == 1);

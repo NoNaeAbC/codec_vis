@@ -13,10 +13,6 @@
 #include <variant>
 #include <vector>
 
-extern "C" {
-#include <x265.h>
-}
-
 namespace codec_gui {
 
 	enum class ParamKind {
@@ -111,6 +107,7 @@ namespace codec_gui {
 		BT470M = 4,
 		BT470BG = 5,
 		BT601_525 = 6,
+		SMPTE240 = 7,
 		Film = 8,
 		BT2020 = 9,
 		XYZ = 10,
@@ -138,6 +135,7 @@ namespace codec_gui {
 		Identity = 0,
 		BT709 = 1,
 		Unspecified = 2,
+		BT470BG = 5,
 		BT601 = 6,
 		YCgCo = 8,
 		BT2020NonConstant = 9,
@@ -255,9 +253,6 @@ namespace codec_gui {
 	EncodedImage encode_uvg266_still_image(const RawImage &image, std::span<const EncoderParam> params);
 
 	std::vector<EncoderParamInfo> query_av2_parameters();
-	std::shared_ptr<const RawImage> decode_av2_reference_frame(std::span<const std::byte> payload, double* codecSeconds=nullptr);
-	[[nodiscard]] std::string av2_unavailable_reason();
-
 	EncodedImage encode_av2_still_image(const RawImage &image, std::span<const EncoderParam> params);
 
 	std::vector<EncoderParamInfo> query_jpegls_parameters();

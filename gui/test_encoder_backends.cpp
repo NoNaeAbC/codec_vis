@@ -184,40 +184,31 @@ int main() {
 	CODEC_VIS_CHECK(sawAv2);
 	const EncoderBackend* av2 = find_backend(backends, BackendId{7});
 	CODEC_VIS_CHECK(av2 != nullptr);
-	const codec_gui::RawImage av2Image = make_yuv420_image();
+	auto av2Image = make_yuv420_image();
+	av2Image.color.primaries = codec_gui::ColorPrimaries::BT709;
+	av2Image.color.transfer = codec_gui::TransferCharacteristics::SRGB;
+	av2Image.color.matrix = codec_gui::MatrixCoefficients::BT709;
+	av2Image.color.range = codec_gui::ColorRange::Full;
+	av2Image.color.chroma420Location = codec_gui::Chroma420SampleLocation::TopLeft;
+	CODEC_VIS_CHECK(av2->queryCapabilities().snapshot.available);
+	CODEC_VIS_CHECK(av2->name == "SVT-AV2");
 	const std::vector<codec_gui::EncoderParam> av2Params = {
-		{.name="cpu-used", .value=int64_t{9}},
+		{.name="preset", .value=int64_t{5}},
 		{.name="qp", .value=int64_t{180}},
-		{.name="lossless", .value=false},
-		{.name="enable-cdef", .value=true},
-		{.name="enable-restoration", .value=true},
-		{.name="enable-deblocking", .value=true},
-		{.name="enable-intrabc", .value=false},
-		{.name="enable-rect-partitions", .value=false},
-		{.name="enable-1to4-partitions", .value=false},
-		{.name="min-partition-size", .value=int64_t{64}},
-		{.name="max-partition-size", .value=int64_t{128}},
-		{.name="tile-columns", .value=int64_t{0}},
-		{.name="tile-rows", .value=int64_t{0}},
 	};
-	if (av2->queryCapabilities().snapshot.available) {
-		const codec_gui::EncodedImage av2Encoded = av2->encode(av2Image, av2Params);
-		CODEC_VIS_CHECK(!av2Encoded.hevcAnnexB.empty());
-		const DecodeResult av2Preview = av2->decodePreview(av2Encoded);
-		if (!av2Preview.image) std::cerr << "AV2 dav2d decode failed: " << av2Preview.error << '\n';
-		CODEC_VIS_CHECK(av2Preview.image && av2Preview.error.empty());
-		CODEC_VIS_CHECK(av2Preview.image->width == av2Image.width);
-		CODEC_VIS_CHECK(av2Preview.image->height == av2Image.height);
-	} else {
-		CODEC_VIS_CHECK(!av2->queryCapabilities().snapshot.error.empty());
-		bool rejected = false;
-		try { (void)av2->encode(av2Image, av2Params); }
-		catch (const std::runtime_error& error) {
-			rejected = std::string(error.what()).find("TFLite") != std::string::npos;
-		}
-		CODEC_VIS_CHECK(rejected);
-		std::cerr << "AV2 unavailable: " << av2->queryCapabilities().snapshot.error << '\n';
-	}
+	const codec_gui::EncodedImage av2Encoded = av2->encode(av2Image, av2Params);
+	CODEC_VIS_CHECK(!av2Encoded.hevcAnnexB.empty());
+	const DecodeResult av2Preview = av2->decodePreview(av2Encoded);
+	if (!av2Preview.image) std::cerr << "AV2 dav2d decode failed: " << av2Preview.error << '\n';
+	CODEC_VIS_CHECK(av2Preview.image && av2Preview.error.empty());
+	CODEC_VIS_CHECK(av2Preview.image->width == av2Image.width);
+	CODEC_VIS_CHECK(av2Preview.image->height == av2Image.height);
+	CODEC_VIS_CHECK(av2Preview.image->format == av2Image.format);
+	CODEC_VIS_CHECK(av2Preview.image->color.primaries == av2Image.color.primaries);
+	CODEC_VIS_CHECK(av2Preview.image->color.transfer == av2Image.color.transfer);
+	CODEC_VIS_CHECK(av2Preview.image->color.matrix == av2Image.color.matrix);
+	CODEC_VIS_CHECK(av2Preview.image->color.range == av2Image.color.range);
+	CODEC_VIS_CHECK(av2Preview.image->color.chroma420Location == av2Image.color.chroma420Location);
 
 	const EncoderBackend* jpegxl = find_backend(backends, BackendId{11});
 	CODEC_VIS_CHECK(jpegxl != nullptr);

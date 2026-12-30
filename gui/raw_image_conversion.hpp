@@ -21,6 +21,11 @@ struct LinearBt2020Image {
 // Shared by the FP64 reference conversion and the Vulkan FP32 preview kernel.
 [[nodiscard]] std::array<double,9> linear_bt2020_matrix(ColorPrimaries primaries);
 
+// Table 4 non-constant luminance Y′CbCr coefficients, shared by
+// preparation, CPU linearization and the Vulkan push constants.
+struct YuvCoefficients { double kr, kb; };
+[[nodiscard]] YuvCoefficients yuv_coefficients(MatrixCoefficients matrix);
+
 enum class ToneMapMode { None, Clip, Reinhard };
 
 struct ColorTransformOptions {

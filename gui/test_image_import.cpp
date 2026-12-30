@@ -172,6 +172,12 @@ int main() {
 #ifdef PNG_cICP_SUPPORTED
 		const auto hdrPng=decode(png(16,true));exact(hdrPng,16,3);
 		CODEC_VIS_CHECK(hdrPng.color.primaries==ColorPrimaries::BT2020 && hdrPng.color.transfer==TransferCharacteristics::PQ);
+		// At (32,0) the full-range cICP 9/16/0 samples are 23456,31647,39838.
+		// Independent inversion of the Table 3 PQ curve, normalized by 203 cd/m².
+		const auto linear = raw_image_to_linear_bt2020(hdrPng);
+		const double expected[] = {0.09955681, 0.38246383, 1.29527783};
+		for (int c = 0; c < 3; ++c)
+			CODEC_VIS_CHECK(std::abs(linear.planes[c][32] - expected[c]) < 2e-7);
 		std::cout<<"PASS PNG 16-bit PQ/BT.2020 color signaling"<<std::endl;
 #endif
 		for(int depth:{2,8,10,12,14,16}) for(int channels:{1,3}) for(int layout=0;layout<(channels==1 ? 1 : 3);++layout) {

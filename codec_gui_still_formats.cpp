@@ -146,6 +146,7 @@ struct MatrixWeights {
 MatrixWeights matrix_weights(MatrixCoefficients matrix) {
 	switch (matrix) {
 		case MatrixCoefficients::BT709: return {.kr=0.2126, .kb=0.0722};
+		case MatrixCoefficients::BT470BG:
 		case MatrixCoefficients::BT601: return {.kr=0.2990, .kb=0.1140};
 		case MatrixCoefficients::BT2020NonConstant: return {.kr=0.2627, .kb=0.0593};
 		default:

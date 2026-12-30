@@ -1,6 +1,7 @@
 #include "test_check.hpp"
 #include "../codec_gui_x265.hpp"
 #include "raw_image_conversion.hpp"
+#include "raw_image_utils.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -42,6 +43,7 @@ RawImage make_gray14_image() {
 	image.width = 3;
 	image.height = 1;
 	image.format = PixelFormat::Gray14LE;
+	image.color.range = ColorRange::Full; // This fixture tests UNORM endpoint preservation.
 	image.planes[0].strideBytes = 6;
 	image.planes[0].bytes = {0x00, 0x00, 0x00, 0x20, 0xff, 0x3f};
 	return image;
@@ -88,6 +90,37 @@ int main() {
 	const auto midpoint = static_cast<uint16_t>(roundTrip14.planes[0].bytes[2] | (roundTrip14.planes[0].bytes[3] << 8u));
 	CODEC_VIS_CHECK(midpoint >= 8190 && midpoint <= 8194);
 	CODEC_VIS_CHECK(roundTrip14.planes[0].bytes[4] == 0xff && roundTrip14.planes[0].bytes[5] == 0x3f);
+
+	// H.273 eqs. 30-38. Widening must preserve reference black, white
+	// and neutral chroma. In full range only the excursions scale by 1023/255.
+	auto neutral = make_yuv420_neutral_image();
+	neutral.color = {ColorPrimaries::BT709, TransferCharacteristics::BT601,
+	                 MatrixCoefficients::BT601, ColorRange::Limited, {}};
+	for (auto range : {ColorRange::Limited, ColorRange::Full}) {
+		neutral.color.range = range;
+		const auto expanded = transform_raw_image(neutral, PixelFormat::YUV420P10LE, {.target=neutral.color});
+		CODEC_VIS_CHECK(sample_at(expanded.planes[1],0,0,2) == 512);
+		CODEC_VIS_CHECK(sample_at(expanded.planes[2],0,0,2) == 512);
+		CODEC_VIS_CHECK(sample_at(expanded.planes[0],1,0,2) == (range == ColorRange::Full ? 943u : 940u));
+	}
+
+	// Table 4 and eqs. 45-47: pure red into limited-range BT.601.
+	RawImage red;
+	red.width = red.height = 1;
+	red.format = PixelFormat::RGBP8;
+	red.color = {ColorPrimaries::BT709, TransferCharacteristics::BT601,
+	             MatrixCoefficients::Identity, ColorRange::Full, {}};
+	for (auto& plane : red.planes) { plane.strideBytes = 1; plane.bytes = {0}; }
+	red.planes[0].bytes = {255};
+	for (int code : {5,6}) {
+		auto target = red.color;
+		target.matrix = MatrixCoefficients(code);
+		target.range = ColorRange::Limited;
+		const auto encoded = transform_raw_image(red, PixelFormat::YUV444P8, {.target=target});
+		CODEC_VIS_CHECK(encoded.planes[0].bytes[0] == 81);
+		CODEC_VIS_CHECK(encoded.planes[1].bytes[0] == 90);
+		CODEC_VIS_CHECK(encoded.planes[2].bytes[0] == 240);
+	}
 
 	RawImage wide = make_yuv420_neutral_image();
 	wide.color = {.primaries=ColorPrimaries::BT2020, .transfer=TransferCharacteristics::PQ, .matrix=MatrixCoefficients::BT2020NonConstant, .range=ColorRange::Limited, .chroma420Location=Chroma420SampleLocation::TopLeft};

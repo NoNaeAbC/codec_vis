@@ -130,6 +130,7 @@ ColorDescription png_cicp_description(
 	}
 	switch (static_cast<TransferCharacteristics>(transfer)) {
 		case TransferCharacteristics::BT709:
+		case TransferCharacteristics::BT601:
 		case TransferCharacteristics::Gamma22:
 		case TransferCharacteristics::Gamma28:
 		case TransferCharacteristics::Linear:
@@ -1046,7 +1047,7 @@ RawImage decode_input_image(std::span<const unsigned char> bytes, std::string_vi
 	std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return std::tolower(c);});
 	auto matches=[&](std::initializer_list<const char*> values) {return std::any_of(values.begin(),values.end(),[&](const char* s){return extension==s;});};
 	auto signature=[&](std::size_t at,std::string_view data) {return at<=bytes.size() && data.size()<=bytes.size()-at && std::memcmp(bytes.data()+at,data.data(),data.size())==0;};
-	enum class Format {Unknown,Png,Jpeg,Jxl,JpegLs,Jpeg2000,JpegXr,JpegXs,Webp,Ivf,H264,Hevc,Vvc,Heif};
+	enum class Format {Unknown,Png,Jpeg,Jxl,JpegLs,Jpeg2000,JpegXr,JpegXs,Webp,Ivf,H264,Hevc,Vvc,Heif,Evc};
 	Format format=Format::Unknown;
 	if(signature(0,std::string_view("\x89PNG\r\n\x1a\n",8))) format=Format::Png;
 	else if(signature(0,std::string_view("\xff\xd8",2))) {
@@ -1082,6 +1083,7 @@ RawImage decode_input_image(std::span<const unsigned char> bytes, std::string_vi
 		else if(matches({".h264",".264",".avc"})) format=Format::H264;
 		else if(matches({".h265",".265",".hevc"})) format=Format::Hevc;
 		else if(matches({".h266",".266",".vvc"})) format=Format::Vvc;
+		else if(matches({".evc"})) format=Format::Evc;
 		else if(matches({".jxs"})) format=Format::JpegXs;
 		else if(matches({".jls"})) format=Format::JpegLs;
 		else if(matches({".jp2",".j2k",".j2c",".jpc"})) format=Format::Jpeg2000;
@@ -1097,7 +1099,7 @@ RawImage decode_input_image(std::span<const unsigned char> bytes, std::string_vi
         compressed->hevcAnnexB.resize(bytes.size());
         std::memcpy(compressed->hevcAnnexB.data(),bytes.data(),bytes.size());
         compressed->codedColor=image.color;
-        const char* names[]={"","PNG","JPEG","JPEG XL","JPEG-LS","JPEG 2000","JPEG XR","JPEG XS","WebP","IVF","H.264","HEVC","VVC","HEIF"};
+        const char* names[]={"","PNG","JPEG","JPEG XL","JPEG-LS","JPEG 2000","JPEG XR","JPEG XS","WebP","IVF","H.264","HEVC","VVC","HEIF","EVC"};
         image.compressedCodec=names[static_cast<int>(format)];
         if(format==Format::Ivf) {
             if(signature(8,"AV01")) image.compressedCodec="AV1";
@@ -1158,6 +1160,7 @@ RawImage decode_input_image(std::span<const unsigned char> bytes, std::string_vi
 		case Format::H264: decoded=decode_h264_preview(encoded);sequence=true;break;
 		case Format::Hevc: decoded=decode_hevc_preview(encoded);sequence=true;break;
 		case Format::Vvc: decoded=decode_vvc_preview(encoded);sequence=true;break;
+		case Format::Evc: decoded=decode_evc_preview(encoded);sequence=true;break;
 		case Format::Ivf:
 			sequence=true;
 			if(signature(8,"AV01")) decoded=decode_av1_preview(encoded);
@@ -1166,7 +1169,7 @@ RawImage decode_input_image(std::span<const unsigned char> bytes, std::string_vi
 			else if(signature(8,"VP90")) decoded=decode_vp9_preview(encoded);
 			else throw std::runtime_error("Unsupported IVF codec; expected AV01, AV02, VP80, or VP90");
 			break;
-		default: throw std::runtime_error("Unsupported input format; supported: PNG, JPEG, JPEG XL, WebP, JPEG-LS, JPEG 2000, JPEG XR, JPEG XS, HEIF/HEIC/AVIF/VVIC (non-grid primary images), H.264/HEVC/VVC Annex B, and AV1/AV2/VP8/VP9 IVF");
+		default: throw std::runtime_error("Unsupported input format; supported: PNG, JPEG, JPEG XL, WebP, JPEG-LS, JPEG 2000, JPEG XR, JPEG XS, HEIF/HEIC/AVIF/VVIC (non-grid primary images), H.264/HEVC/VVC Annex B, EVC (.evc), and AV1/AV2/VP8/VP9 IVF");
 	}
 	if(!decoded.image) throw std::runtime_error(decoded.error.empty() ? "Decoder returned no image" : decoded.error);
 	if(codecSeconds) *codecSeconds=decoded.codecSeconds;

@@ -33,7 +33,7 @@ print('Dynamic dependency audit passed:',', '.join(sorted(needed)))
 PY
 (cd dist; sha256sum codec_vis-linux-x86_64 > SHA256SUMS)
 {
-  git rev-parse HEAD
+  printf '%s\n' "${GITHUB_SHA:-$(git rev-parse HEAD)}"
   g++ --version
   pacman -Q
   python3 - <<'PY'

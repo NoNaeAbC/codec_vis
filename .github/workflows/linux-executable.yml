@@ -36,10 +36,7 @@ jobs:
       - name: Fingerprint toolchain and distribution libraries
         id: toolchain
         shell: bash
-        run: |
-          echo "key=$(pacman -Q | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          # Reuse partial builds from before installing the GLib code generators.
-          echo "before_generators=$(pacman -Q | grep -Ev '^(glib2-devel|python-packaging) ' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(pacman -Q | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Cache pinned codec archives
         id: deps
         uses: actions/cache/restore@v4
@@ -51,7 +48,6 @@ jobs:
           restore-keys: |
             linux-static-${{ steps.toolchain.outputs.key }}-${{ hashFiles('packaging/ci/*sources.json', 'packaging/ci/dependencies.json') }}-
             linux-static-${{ steps.toolchain.outputs.key }}-
-            linux-static-${{ steps.toolchain.outputs.before_generators }}-${{ hashFiles('packaging/ci/*sources.json', 'packaging/ci/dependencies.json') }}-
       - name: Build pinned codec libraries
         run: bash packaging/ci/build-dependencies.sh
       - name: Save incremental SDK, including partial builds

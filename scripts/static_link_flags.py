@@ -22,8 +22,6 @@ for flag in flags:
         # GStreamer probes Solaris networking libraries even on Linux, where
         # its socketpair/getifaddrs calls are supplied by libc.
         continue
-    if flag == '-fopenmp':
-        flag = '-l:libgomp.a'
     if flag == '-latomic_asneeded':
         flag = '-latomic'
     if flag.startswith('-l') and not flag.startswith('-l:') and flag[2:] not in dynamic:

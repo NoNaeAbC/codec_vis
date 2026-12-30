@@ -81,7 +81,12 @@ source_package vpx libvpx
 (cd "$SOURCES/arch/vpx"; ./configure --prefix="$PREFIX" --enable-static --disable-shared \
   --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-vp9-highbitdepth; make -j "$JOBS"; make install)
 source_package raw libraw
-autotools_static raw --disable-examples
+# Arch ships only shared libgomp. Drop cached objects built with OpenMP
+# because changing configure flags alone does not invalidate them.
+if grep -qs -- -fopenmp "$SOURCES/arch/raw/Makefile"; then
+  make -C "$SOURCES/arch/raw" clean
+fi
+autotools_static raw --disable-examples --disable-openmp
 source_package libcap
 make -C "$SOURCES/arch/libcap/libcap" -j "$JOBS" lib=lib
 make -C "$SOURCES/arch/libcap/libcap" prefix="$PREFIX" lib=lib install

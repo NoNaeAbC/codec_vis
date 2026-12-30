@@ -4,16 +4,15 @@ PREFIX=${CODEC_VIS_PREFIX:-/opt/codec-vis}
 SOURCES=${CODEC_VIS_SOURCES:-/opt/codec-vis-sources}
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib/x86_64-linux-gnu/pkgconfig"
 mkdir -p build dist
-packages='SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 xeve xevd SvtAv1Enc libva libva-drm svtav2 libde265 dav1d dav2d charls libpng libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm vulkan wayland-client harfbuzz freetype2 fontconfig sdbus-c++ xkbcommon libjxr'
+# The shallow x265 checkout lacks tags and may omit its .pc file. The
+# distribution's x265 metadata omits the NUMA dependency of our archive.
+packages='SvtJpegxs x265 numa libjpeg libraw libheif libvvenc libvvdec uvg266 xeve xevd SvtAv1Enc libva libva-drm svtav2 libde265 dav1d dav2d charls libpng libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm vulkan wayland-client harfbuzz freetype2 fontconfig sdbus-c++ xkbcommon libjxr'
 # This is a whitespace-separated fixed package list, not caller-provided code.
 # shellcheck disable=SC2086
 python3 scripts/static_link_flags.py $packages > build/static-link.flags
 flags=$(cat build/static-link.flags)
-# libraw advertises -fopenmp even to consumers. Its runtime is linked explicitly
-# as libgomp.a, so do not let the compiler inject a shared OpenMP runtime.
 # shellcheck disable=SC2086
 cflags=$(pkg-config --cflags $packages)
-cflags=${cflags//-fopenmp/}
 make -j "${JOBS:-2}" codec_vis_gui build/test_codec_roundtrips \
   CXXFLAGS='-std=c++2c -O2 -g0 -DNDEBUG -Wall -Wextra -Wpedantic' \
   LOCAL_RUNPATH= GUI_LIBS= CODEC_LIBS="$flags" CODEC_CFLAGS="$cflags" LDFLAGS="-Wl,--exclude-libs,ALL"

@@ -153,8 +153,7 @@ source_package kvazaar kvazaar
 autotools_static kvazaar --without-cryptopp
 source_package jxr jxrlib
 (cd "$SOURCES/arch/jxr"; make -j "$JOBS")
-find "$SOURCES/arch/jxr" -name 'libjpegxr.a' -exec install -m644 '{}' "$PREFIX/lib/" \;
-find "$SOURCES/arch/jxr" -name 'libjxrglue.a' -exec install -m644 '{}' "$PREFIX/lib/" \;
+install -m644 "$SOURCES/arch/jxr/build/"{libjpegxr,libjxrglue}.a "$PREFIX/lib/"
 source_package gst-source gstreamer
 ln -sfn "$SOURCES/arch/gst-source/subprojects/gstreamer" "$SOURCES/arch/gst-core"
 meson_static gst-core -Dauto_features=disabled -Dtests=disabled -Dexamples=disabled -Dbenchmarks=disabled -Dintrospection=disabled

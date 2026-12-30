@@ -25,7 +25,7 @@ import re
 from pathlib import Path
 text=Path('dist/elf-dependencies.txt').read_text()
 allowed={'libvulkan.so.1','libva.so.2','libva-drm.so.2','libdrm.so.2',
-         'libc.so.6','libm.so.6','libdl.so.2','libpthread.so.0','librt.so.1','ld-linux-x86-64.so.2'}
+         'libc.so.6','libm.so.6','libmvec.so.1','libdl.so.2','libpthread.so.0','librt.so.1','ld-linux-x86-64.so.2'}
 needed=set(re.findall(r'\(NEEDED\).*\[([^]]+)\]',text))
 if needed-allowed: raise SystemExit('Unexpected dynamic dependencies: '+', '.join(sorted(needed-allowed)))
 if 'RPATH' in text or 'RUNPATH' in text: raise SystemExit('Release must not contain an RPATH/RUNPATH')
@@ -40,7 +40,11 @@ PY
 import re
 from pathlib import Path
 versions = set(re.findall(r'\bGLIBC_(\d+(?:\.\d+)+)\b', Path('dist/elf-symbol-versions.txt').read_text()))
-print('Required glibc symbol version:', max(versions, key=lambda v: tuple(map(int, v.split('.')))))
+required = max(tuple(map(int, v.split('.'))) for v in versions)
+# Check the binary itself. The build host version alone does not set the ABI floor.
+if required < (2, 44):
+    raise SystemExit('Release must require glibc 2.44 or later (Debian 13 ships 2.41)')
+print('Required glibc symbol version:', '.'.join(map(str, required)))
 PY
   for repo in "$SOURCES"/*; do
     if [[ -d "$repo/.git" ]]; then printf '%s ' "$(basename "$repo")"; git -C "$repo" rev-parse HEAD; fi

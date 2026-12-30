@@ -98,5 +98,5 @@ jobs:
           fi
           gh release create "$tag" dist/codec_vis-linux-x86_64 dist/SHA256SUMS dist/build-info.txt \
             --target "$BUILD_SHA" --title "Linux executable ($tag)" \
-            --notes 'Download codec_vis-linux-x86_64, make it executable, and run it from any directory. Software codecs, fonts, shaders, and the energy helper are built in. Modern Linux with Wayland, Vulkan and the matching GPU drivers is required; VA-API is optional for software encoding.' \
+            --notes 'Download codec_vis-linux-x86_64, make it executable, and run it from any directory. Software codecs, fonts, shaders, and the energy helper are built in. Requires x86-64 Linux with glibc 2.44 or newer, libvulkan, libdrm, libva and libva-drm. The GUI needs Wayland and a Vulkan driver. A VA-API driver is optional for software encoding.' \
             "${extra[@]}"

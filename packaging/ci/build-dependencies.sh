@@ -33,6 +33,7 @@ cmake_install vvdec -DVVDEC_ENABLE_WERROR=OFF -DVVDEC_ENABLE_LINK_TIME_OPT=OFF -
 cmake_install uvg266 -DUVG_BUILD_SHARED=OFF -DUVG_BIT_DEPTH=10 -DUVG_BUILD_TESTS=OFF -DUVG_BUILD_EXECUTABLE=OFF
 cmake_install xeve -DSET_PROF=MAIN
 cmake_install xevd -DSET_PROF=MAIN
+cmake_install openapv -DOAPV_BUILD_SHARED_LIB=OFF -DOAPV_BUILD_APPS=OFF -DENABLE_TESTS=OFF
 cmake_install svt-jpeg-xs -DBUILD_APPS=OFF -DBUILD_TESTING=OFF
 cmake_install svt-vp9
 bash packaging/ci/build-static-libraries.sh
@@ -49,7 +50,7 @@ cd "$SOURCES/ffmpeg"
 ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-everything \
   --disable-autodetect --disable-programs --disable-doc --disable-debug \
   --disable-shared --enable-static --enable-pic --enable-gpl \
-  --enable-avcodec --enable-avutil --enable-decoder=h264,hevc,vvc,av1,vp8,vp9 \
+  --enable-avcodec --enable-avutil --enable-decoder=h264,hevc,vvc,av1,vp8,vp9,apv \
   --enable-parser=h264,hevc,vvc,av1,vp8,vp9 --enable-vaapi --enable-vulkan --enable-libdrm \
   --enable-hwaccel=h264_vaapi,hevc_vaapi,av1_vaapi,vp9_vaapi,h264_vulkan,hevc_vulkan,av1_vulkan,vp9_vulkan
 make -j "$JOBS"

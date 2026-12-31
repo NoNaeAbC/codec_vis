@@ -18,6 +18,7 @@ namespace codec_gui::gui {
 			return static_cast<char>(std::tolower(c));
 		});
 		if (codec == "jpeg xs" || codec == "jpegxs" || codec == "svt-jpeg-xs") return ".jxs";
+		if (codec == "apv" || codec == "openapv") return ".apv";
 		if (codec == "evc" || codec == "xeve evc") return ".evc";
 		if (codec == "webp") return ".webp";
 		if (codec == "vp8" || codec == "vp9") return ".ivf";

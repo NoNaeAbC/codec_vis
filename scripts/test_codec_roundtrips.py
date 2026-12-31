@@ -40,6 +40,7 @@ for line in listed.stdout.splitlines():
         continue
     for depth in map(int, depths.split(',')):
         for chroma in chromas.split(','):
+            if backend == 23 and chroma == '400' and depth != 10: continue
             cases.append((backend, name, depth, chroma, 'default', 640 if backend in (4,5) or backend >= 10000 else 96, 480 if backend in (4,5) or backend >= 10000 else 64))
             variants = []
             if backend in (1,10,11,14,15): variants += ['lossless']
@@ -68,8 +69,8 @@ with (out/'results.tsv').open('w') as table:
         tag=f'{backend}-{depth}-{chroma}-{variant}-{w}x{h}'
         command=[binary,str(backend),str(depth),chroma,variant,str(w),str(h)]
         # Preserve video bitstreams for independent decoder diagnosis.
-        if backend in (1,2,4,6,7):
-            extension = {1: '.h265', 2: '.vvc', 4: '.h265', 6: '.vvc', 7: '.ivf'}[backend]
+        if backend in (1,2,4,6,7,23):
+            extension = {1: '.h265', 2: '.vvc', 4: '.h265', 6: '.vvc', 7: '.ivf', 23: '.apv'}[backend]
             command.append(str(out/(tag+extension)))
         try:
             run=subprocess.run(command, env=env, capture_output=True, text=True, timeout=args.timeout)

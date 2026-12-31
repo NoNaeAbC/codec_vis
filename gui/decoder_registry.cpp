@@ -36,6 +36,8 @@ static std::string av_name(const std::string &codec) {
 		return "hevc";
 	if (codec == "H.264")
 		return "h264";
+	if (codec == "APV")
+		return "apv";
 	if (codec == "VVC")
 		return "vvc";
 	if (codec == "AV1")
@@ -70,7 +72,7 @@ std::vector<ImageDecoder> image_decoder_candidates(const ImageDecodeInput &input
 						   return decode_libavcodec(b, name, hardware, device);
 					   }});
 	};
-	if (!codec.empty() && !scc) {
+	if (!codec.empty() && !scc && codec != "apv") {
 		VkVideoCodecOperationFlagBitsKHR op = static_cast<VkVideoCodecOperationFlagBitsKHR>(0);
 		if (codec == "hevc")
 			op = VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR;
@@ -101,6 +103,8 @@ std::vector<ImageDecoder> image_decoder_candidates(const ImageDecodeInput &input
 	}
 	if (input.codec == "VVC")
 		native("vvdec", "VVdeC", decode_vvc_preview);
+	if (input.codec == "APV")
+		native("openapv", "OpenAPV (1 thread)", decode_apv_preview);
 	if (input.codec == "EVC")
 		native("xevd", "XEVD (1 thread)", decode_evc_preview);
 	if (input.codec == "AV1")
@@ -178,7 +182,7 @@ bool decoder_output_matches(const ImageDecodeInput &input, const DecodeResult &o
 		if (ref.format != image.format)
 			return false;
 		const int bps = bytes_per_sample(image.format);
-        const int tolerance=input.codec=="VVC" ? 0 : 1;
+        const int tolerance = input.codec == "VVC" || input.codec == "APV" ? 0 : 1;
 		for (int p = 0; p < plane_count(image.format); ++p)
 			for (int y = 0; y < plane_height(image, p); ++y)
 				for (int x = 0; x < plane_width(image, p); ++x)

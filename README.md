@@ -1,6 +1,6 @@
 # codec_vis
 
-A Linux application for comparing codec output: inspect decoded images, vary encoder settings, and compare encoded size, quality scores, and encode/decode performance. Video codecs are used to encode individual images. Encoder families include H.264, HEVC, VVC, EVC, AV1, AV2, VP8/VP9, JPEG, JPEG-LS, JPEG 2000, JPEG XL, JPEG XR, JPEG XS, PNG, and WebP.
+A Linux application for comparing codec output: inspect decoded images, vary encoder settings, and compare encoded size, quality scores, and encode/decode performance. Video codecs are used to encode individual images. Encoder families include H.264, HEVC, VVC, EVC, APV, AV1, AV2, VP8/VP9, JPEG, JPEG-LS, JPEG 2000, JPEG XL, JPEG XR, JPEG XS, PNG, and WebP.
 
 WARNING: This entire codebase is 100% written by GPT-5.5 without any human review.
 
@@ -17,6 +17,7 @@ To build, install:
 - A C++23-capable compiler, a C11 compiler, Make, and `pkg-config`.
 - `wayland-scanner`, Wayland protocol XML files including `color-management-v1` and `color-representation-v1`, and `glslc`.
 - The development libraries listed in `CODEC_PKGS` and `GUI_PKGS` in the [Makefile](Makefile), plus Little CMS and jxrlib. The current build links all listed codec libraries.
+- OpenAPV 1.1.4.0 (pkg-config module `oapv`). To build the pinned static library locally, run `make local-openapv` with Git, CMake, and Ninja before the normal build. The library stays under `build/`.
 - XEVE and XEVD built in Main profile mode, which includes support for both EVC profiles. The tested versions are XEVE 0.7.1 and XEVD 0.8.0.
 - libheif 1.23 or newer, with decoders for the container codecs you intend to import.
 - Python 3 for the test and dependency-configuration scripts.
@@ -55,6 +56,8 @@ Bit depth, chroma subsampling, and color conversion are part of the experiment. 
 
 Select **XEVE EVC** to encode a single intra picture in the Main or Baseline profile. It supports 10-bit and 12-bit 4:2:0 and monochrome output, with controls for QP, preset, and encoder threads. XEVD decodes previews and is available for decoder measurements.
 
+Select **OpenAPV** for 10-bit or 12-bit 4:2:2 and 4:4:4, or 10-bit monochrome. The default is 10-bit 4:2:2. An odd width in 4:2:2 repeats the last column. Choose CQP for a fixed quantizer or ABR for a target image size in decimal kB. ABR uses one frame per second and the actual size can vary. The preset and thread count control encoding effort and parallelism. OpenAPV decodes the saved bytes for previews. The Decode panel also offers FFmpeg’s APV decoder when available.
+
 ## Anamorphic images
 
 Enter a sample width:height ratio in **Pixel AR** in the top bar. Valid ratios apply immediately to the selected source and subsequent imports. For example, use `4:3` for `image.nef`. Use `auto` to read embedded metadata (the default), or `1:1` to force square pixels. Existing encoded results retain their original interpretation; encode again to produce output with the changed SAR.
@@ -72,6 +75,7 @@ Run `make test_anamorphic` to check bitstream signaling and re-import, including
 | Still images | PNG, JPEG, JPEG-LS, JPEG 2000, JPEG XL, JPEG XR, JPEG XS, WebP, and Nikon NEF |
 | HEIF containers | HEIF/HEIC/HIF, AVIF, and VVIC; imports the primary image using libheif. Grid primary images are rejected. Codec support depends on installed libheif decoders. |
 | Elementary video streams | H.264, HEVC, and VVC Annex B; imports the first decoded frame |
+| APV raw streams | The first primary frame in the first length-prefixed `.apv` access unit. Supports 10/12-bit 4:2:2 and 4:4:4 and 10-bit monochrome. |
 | EVC elementary streams | Length-prefixed `.evc` files in 10-bit or 12-bit 4:2:0 or monochrome. Imports the first decoded frame. |
 | IVF | AV1, AV2, VP8, and VP9; imports the first decoded frame |
 
@@ -86,7 +90,7 @@ make -j4 codec_vis_cli
 ./codec_vis_cli --help
 ```
 
-The CLI is an encoding harness. Its default run executes a preset codec batch and writes fixed output filenames in the current directory, including `file.evc` from XEVE. Its help lists the dedicated VA-API AV1 mode and parameters.
+The CLI is an encoding harness. Its default run executes a preset codec batch and writes fixed output filenames in the current directory, including `file.evc` from XEVE and `file.apv` from OpenAPV. Its help lists the dedicated VA-API AV1 mode and parameters.
 
 ## Tests
 
@@ -104,7 +108,7 @@ Download that file, make it executable, and run it from any directory. No compil
 
 Software codecs and their runtimes are linked from static archives, including SVT-AV2 and VVdeC. Fonts and SPIR-V are embedded with `objcopy` in aligned, read-only ELF sections. Energy authorization dispatches to a helper mode in the same executable. The host must provide the Vulkan loader, libdrm, libva, and libva-drm at startup. The SVT-VP9 backend also needs `libgcc_s.so.1`, which glibc loads for thread cancellation. The GUI needs a working Vulkan driver. Only hardware video acceleration requires a VA-API driver. The GUI retains its requirement for color-management-v1 and FP16 pass-through presentation on Wayland. Polkit is optional for privileged energy measurements.
 
-CI audits ELF dependencies and rejects a codec shared library or an RPATH/RUNPATH. It tests the renamed executable outside the checkout with system fonts disabled, and runs software codec round-trips including EVC, VVC, and AV2. The build manifest records the compiler, distro packages, source revisions, and checksum. Dependency source builds are cached incrementally. The publishing job runs only after those checks pass.
+CI audits ELF dependencies and rejects a codec shared library or an RPATH/RUNPATH. It tests the renamed executable outside the checkout with system fonts disabled, and runs software codec round-trips including APV, EVC, VVC, and AV2. The build manifest records the compiler, distro packages, source revisions, and checksum. Dependency source builds are cached incrementally. The publishing job runs only after those checks pass.
 
 The [tested development versions](packaging/ci/tested-system-versions.txt) are the reference for dependency selection. In particular, CI uses FFmpeg 9.0.2 to match the tested system and pins the SVT-AV2 v0.1 revision. Local builds continue to discover installed dependencies through `pkg-config`; the CI manifest does not override them.
 

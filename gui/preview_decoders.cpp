@@ -2,6 +2,7 @@
 #include "scc_decode.hpp"
 #include "../codec_gui_jpegxs.hpp"
 #include "../codec_gui_extra.hpp"
+#include "../codec_gui_openapv.hpp"
 #include "dav2d_bridge.h"
 #include "raw_image_utils.hpp"
 #include "codec_timer.hpp"
@@ -1218,7 +1219,14 @@ DecodeResult decode_libavcodec(const EncodedImage& encoded, const std::string& n
     }
     EncodedImage packet; packet.codedColor=encoded.codedColor;
     const auto& bytes=encoded.hevcAnnexB;
-    if(bytes.size()>=4 && std::memcmp(bytes.data(),"DKIF",4)==0) {
+    if (name == "apv") {
+        try {
+            const auto au = first_apv_access_unit(bytes);
+            packet.hevcAnnexB.assign(au.begin(), au.end());
+        } catch (const std::exception& e) {
+            return {.image=nullptr, .error=e.what()};
+        }
+    } else if(bytes.size()>=4 && std::memcmp(bytes.data(),"DKIF",4)==0) {
         if(bytes.size()<44) return {.image=nullptr,.error="Truncated IVF frame"};
         const auto* b=reinterpret_cast<const uint8_t*>(bytes.data());
         const std::size_t header=std::size_t(b[6])|(std::size_t(b[7])<<8);

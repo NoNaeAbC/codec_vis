@@ -4,6 +4,7 @@
 #include "../codec_gui_jpegxs.hpp"
 #include "../codec_gui_extra.hpp"
 #include "../codec_gui_xeve.hpp"
+#include "../codec_gui_openapv.hpp"
 #include "app_state.hpp"
 #include "preview_decoders.hpp"
 #include "scc_decode.hpp"
@@ -213,6 +214,15 @@ CapabilityResult query_xeve_backend() {
 		"XEVE",
 		{.bitDepths={{.value="10", .label="10-bit"}, {.value="12", .label="12-bit"}}, .defaultBitDepth="10",
 		 .chromaFormats={{.value="420", .label="4:2:0"}, {.value="400", .label="Monochrome"}}, .defaultChroma="420",
+		 .colorPrimaries=true, .transfer=true, .matrix=true, .range=true, .toneMapping=true}
+	);
+}
+
+CapabilityResult query_openapv_backend() {
+	return query_software_capabilities<query_openapv_parameters>(
+		"OpenAPV",
+		{.bitDepths={{"10", "10-bit"}, {"12", "12-bit"}}, .defaultBitDepth="10",
+		 .chromaFormats={{"422", "4:2:2"}, {"444", "4:4:4"}, {"400", "Mono"}}, .defaultChroma="422",
 		 .colorPrimaries=true, .transfer=true, .matrix=true, .range=true, .toneMapping=true}
 	);
 }
@@ -489,6 +499,7 @@ std::vector<EncoderBackend> initial_encoder_backends(std::span<const VaapiDevice
 		{.id=SVT_VP9,.name="SVT-VP9",.codec="VP9",.kind=BackendKind::Software,.queryCapabilities=query_svt_vp9_backend,.encode=encode_svt_vp9_still_image,.decodePreview=decode_vp9_preview,.summarizeParams=summarize_generic},
 		{.id=RAV1E,.name="librav1e AV1",.codec="AV1",.kind=BackendKind::Software,.queryCapabilities=query_rav1e_backend,.encode=encode_rav1e_still_image,.decodePreview=decode_av1_preview,.summarizeParams=summarize_generic,.inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
 		{.id=XEVE_EVC, .name="XEVE EVC", .codec="EVC", .kind=BackendKind::Software, .queryCapabilities=query_xeve_backend, .encode=encode_xeve_still_image, .decodePreview=decode_evc_preview, .summarizeParams=summarize_generic, .inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
+		{.id=OPENAPV, .name="OpenAPV", .codec="APV", .kind=BackendKind::Software, .queryCapabilities=query_openapv_backend, .encode=encode_openapv_still_image, .decodePreview=decode_apv_preview, .summarizeParams=summarize_generic, .inputGeometry=InputGeometryPolicy::PadToChromaAlignment},
 	});
 	return backends;
 }
@@ -527,8 +538,8 @@ static EncodeResult run_backend_encode_impl(const EncoderBackend& backend, const
 	if (backend.encode == nullptr) {
 		throw std::runtime_error("backend has no encode function");
 	}
-	std::string bitDepthValue = "source";
-	std::string chroma = "source";
+	std::string bitDepthValue = backend.id == OPENAPV ? "10" : "source";
+	std::string chroma = backend.id == OPENAPV ? "422" : "source";
 	std::string primaries = "source";
 	std::string transfer = "source";
 	std::string matrix = "source";

@@ -133,7 +133,9 @@ int main(int argc, char **argv) {
 			continue;
 		auto params = defaults(backend);
 		const auto infos = backend.queryCapabilities().params;
-		if (std::any_of(infos.begin(), infos.end(), [](const auto &p) { return p.name == "bit-depth"; }))
+		if (std::ranges::any_of(infos, [](const auto& p) {
+				return p.name == "bit-depth" && std::ranges::any_of(p.enumValues, [](const auto& v) { return v.value == "8"; });
+			}))
 			set(params, "bit-depth", std::string{"8"});
 		RawImage source = pattern(PixelFormat::YUV420P8);
 		try {

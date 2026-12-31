@@ -947,6 +947,10 @@ namespace codec_gui::gui {
 					  FontRole::Monospace);
 			y += 30;
 		}
+		const auto selectedValue = [&](const char* name) -> ParamValue {
+			const auto setting = std::ranges::find(backend->params, name, &EncoderParamInfo::name);
+			return setting == backend->params.end() ? ParamValue{std::string{}} : resolved_param_value(s, backend->id, *setting);
+		};
 		const float footer = area.y + area.h - 132;
 		struct Field {
 			const EncoderParamInfo *info;
@@ -1046,10 +1050,15 @@ namespace codec_gui::gui {
 			} else if (p.kind == ParamKind::Enum) {
 				std::vector<ui::Choice> values;
 				std::size_t             at = 0;
-				const auto scc = std::ranges::find_if(backend->params, [](const auto& setting) { return setting.name == "scc"; });
-				const bool keepScc = scc != backend->params.end() && param_value_text(resolved_param_value(s, backend->id, *scc)) == "true";
+				const auto scc = std::ranges::find(backend->params, "scc", &EncoderParamInfo::name);
+				const bool keepScc = scc != backend->params.end() && resolved_param_value(s, backend->id, *scc) == ParamValue{true};
 				for (std::size_t i = 0; i < p.enumValues.size(); ++i) {
 					bool allowed = true;
+					if (backend->id == OPENAPV) {
+						const auto& option = p.enumValues[i].value;
+						if (p.name == "bit-depth" && option == "12" && selectedValue("chroma-subsampling") == ParamValue{std::string{"400"}}) allowed = false;
+						if (p.name == "chroma-subsampling" && option == "400" && selectedValue("bit-depth") == ParamValue{std::string{"12"}}) allowed = false;
+					}
 					if (keepScc) for (const auto& condition : scc->enabledWhen)
 						if (condition.parameter == p.name && std::ranges::find(condition.acceptedValues, p.enumValues[i].value) == condition.acceptedValues.end()) allowed = false;
 					values.push_back({p.enumValues[i].label, allowed});
@@ -1067,7 +1076,9 @@ namespace codec_gui::gui {
 							at       = n;
 							selected = true;
 						}
-						if (!values[n].enabled) ui_.tooltip(r, "Unavailable while SCC is enabled. Disable SCC before changing to this configuration.");
+						if (!values[n].enabled) ui_.tooltip(r, backend->id == OPENAPV
+							? "The OpenAPV monochrome profile requires 10-bit output."
+							: "Unavailable while SCC is enabled. Disable SCC before changing to this configuration.");
 					}
 				} else
 					selected = ui_.combo(id, control, values, at, enabled);
@@ -1089,6 +1100,8 @@ namespace codec_gui::gui {
 				if (p.intRange) {
 					options.minimum = double(p.intRange->min);
 					options.maximum = double(p.intRange->max);
+					if (backend->id == OPENAPV && p.name == "qp" && selectedValue("bit-depth") == ParamValue{std::string{"12"}})
+						options.maximum = 75;
 					options.step    = double(p.intRange->step);
 					if (p.automaticIntValue) options.minimum = std::min(options.minimum, double(*p.automaticIntValue));
 				}
@@ -1154,6 +1167,14 @@ namespace codec_gui::gui {
 				a.backend = backend->id;
 				a.param   = {p.name, value};
 				actions_.push_back(std::move(a));
+				if (backend->id == OPENAPV && p.name == "bit-depth" && param_value_text(value) == "10" &&
+				    std::get<int64_t>(selectedValue("qp")) > 63) {
+					Action qp;
+					qp.kind = ActionKind::SetEncoderParam;
+					qp.backend = backend->id;
+					qp.param = {"qp", int64_t{63}};
+					actions_.push_back(std::move(qp));
+				}
 			}
 			y += 38;
 			if (p.name == "target-size-kb" && sizeSliderRanges_.contains(id)) {

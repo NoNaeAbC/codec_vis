@@ -8,8 +8,10 @@ LDFLAGS ?=
 DEPFLAGS = -MMD -MP -MF $(@:.o=.d)
 
 PKG_CONFIG ?= pkg-config
-PKG_CONFIG_PATH := /usr/local/lib/pkgconfig:$(PKG_CONFIG_PATH)
+PKG_CONFIG_PATH := $(CURDIR)/build/openapv-local/lib/pkgconfig:/usr/local/lib/pkgconfig:$(PKG_CONFIG_PATH)
 export PKG_CONFIG_PATH
+# Pass the search path explicitly to pkg-config during makefile evaluation.
+pkg_config = PKG_CONFIG_PATH="$(PKG_CONFIG_PATH)" $(PKG_CONFIG)
 
 # Libraries discovered in /usr/local must also be discoverable when the built
 # binaries are run. Keep the path in RUNPATH so loader environment overrides
@@ -17,20 +19,20 @@ export PKG_CONFIG_PATH
 LOCAL_LIBDIR ?= /usr/local/lib
 LOCAL_RUNPATH := -Wl,-rpath,$(LOCAL_LIBDIR)
 
-CODEC_PKGS := SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 xeve xevd SvtAv1Enc libva libva-drm svtav2 libde265 dav1d dav2d charls libpng16 libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm
+CODEC_PKGS := SvtJpegxs x265 libjpeg libraw libheif libvvenc libvvdec uvg266 xeve xevd oapv SvtAv1Enc libva libva-drm svtav2 libde265 dav1d dav2d charls libpng16 libjxl libjxl_cms libjxl_threads libopenjp2 x264 libavcodec libavutil kvazaar libwebp vpx SvtVp9Enc rav1e gstreamer-codecparsers-1.0 libdrm
 GUI_PKGS := wayland-client vulkan harfbuzz freetype2 fontconfig sdbus-c++ xkbcommon
-XDG_SHELL_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
-FRACTIONAL_SCALE_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/staging/fractional-scale/fractional-scale-v1.xml
-VIEWPORTER_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/viewporter/viewporter.xml
-COLOR_MANAGEMENT_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/staging/color-management/color-management-v1.xml
-COLOR_REPRESENTATION_XML := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/staging/color-representation/color-representation-v1.xml
+XDG_SHELL_XML := $(shell $(pkg_config) --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+FRACTIONAL_SCALE_XML := $(shell $(pkg_config) --variable=pkgdatadir wayland-protocols)/staging/fractional-scale/fractional-scale-v1.xml
+VIEWPORTER_XML := $(shell $(pkg_config) --variable=pkgdatadir wayland-protocols)/stable/viewporter/viewporter.xml
+COLOR_MANAGEMENT_XML := $(shell $(pkg_config) --variable=pkgdatadir wayland-protocols)/staging/color-management/color-management-v1.xml
+COLOR_REPRESENTATION_XML := $(shell $(pkg_config) --variable=pkgdatadir wayland-protocols)/staging/color-representation/color-representation-v1.xml
 WAYLAND_PROTOCOL_OBJS := build/color-representation-v1-protocol.o build/color-management-v1-protocol.o build/xdg-shell-protocol.o build/fractional-scale-v1-protocol.o build/viewporter-protocol.o
 
-JXRLIB_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libjxr 2>/dev/null || echo -I/usr/include/jxrlib)
-JXRLIB_LIBS ?= $(shell $(PKG_CONFIG) --libs libjxr 2>/dev/null || echo -ljxrglue -ljpegxr)
+JXRLIB_CFLAGS ?= $(shell $(pkg_config) --cflags libjxr 2>/dev/null || echo -I/usr/include/jxrlib)
+JXRLIB_LIBS ?= $(shell $(pkg_config) --libs libjxr 2>/dev/null || echo -ljxrglue -ljpegxr)
 
-pkg_cflags = $(foreach pkg,$(1),$(shell $(PKG_CONFIG) --cflags $(pkg) 2>/dev/null))
-pkg_libs = $(foreach pkg,$(1),$(shell $(PKG_CONFIG) --libs $(pkg) 2>/dev/null))
+pkg_cflags = $(foreach pkg,$(1),$(shell $(pkg_config) --cflags $(pkg) 2>/dev/null))
+pkg_libs = $(foreach pkg,$(1),$(shell $(pkg_config) --libs $(pkg) 2>/dev/null))
 
 CODEC_CFLAGS := $(call pkg_cflags,$(CODEC_PKGS)) $(JXRLIB_CFLAGS)
 CODEC_LIBS := $(call pkg_libs,$(CODEC_PKGS)) $(call pkg_libs,vulkan) $(JXRLIB_LIBS) -ldl -lpthread $(LOCAL_RUNPATH)
@@ -39,6 +41,10 @@ DAV2D_ARCHIVE := $(wildcard build/dav2d-local/src/libdav2d.a)
 ifneq ($(DAV2D_ARCHIVE),)
 CODEC_LIBS := $(subst -ldav2d,$(DAV2D_ARCHIVE),$(CODEC_LIBS))
 endif
+
+.PHONY: local-openapv
+local-openapv: | build
+	python3 scripts/build_local_openapv.py
 
 .PHONY: local-dav2d
 local-dav2d: | build
@@ -75,6 +81,7 @@ CODEC_BACKEND_SRCS := \
 	codec_gui_vaapi.cpp \
 	codec_gui_uvg266.cpp \
 	codec_gui_xeve.cpp \
+	codec_gui_openapv.cpp \
 	codec_gui_av2.cpp \
 	codec_gui_still_formats.cpp \
 	codec_gui_jpegxs.cpp \

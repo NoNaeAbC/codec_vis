@@ -75,6 +75,71 @@ void run(const EncoderBackend& b,const RawImage& source,const std::vector<Encode
 		<<" format="<<static_cast<int>(decoded.image->format)<<" lossless="<<lossless<<" bytes="<<result.encoded.hevcAnnexB.size()<<std::endl;
 }
 
+void run_openapv(const EncoderBackend& backend) {
+	auto source = pattern(false, 131, 97);
+	source.color = {.primaries=ColorPrimaries::BT2020, .transfer=TransferCharacteristics::PQ,
+	                .matrix=MatrixCoefficients::BT2020NonConstant, .range=ColorRange::Full};
+	for (const std::string depth : {"10", "12"}) {
+		for (const std::string chroma : {"422", "444", "400"}) {
+			if (depth == "12" && chroma == "400") continue;
+			auto params = defaults(backend);
+			set(params, "bit-depth", depth);
+			set(params, "chroma-subsampling", chroma);
+			set(params, "threads", int64_t{2});
+			run(backend, source, params);
+			const auto encoded = run_backend_encode(backend, source, params);
+			ImageObject item;
+			item.encoded = encoded.metadata;
+			CODEC_VIS_CHECK(encoded_extension(item) == ".apv");
+			const auto& bytes = item.encoded->bytes;
+			auto imported = decode_input_image({reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size()}, "frame.APV");
+			CODEC_VIS_CHECK(imported.compressedCodec == "APV" && imported.compressedSource);
+			CODEC_VIS_CHECK(imported.width == (chroma == "422" ? 132 : 131) && imported.height == 97);
+			CODEC_VIS_CHECK(imported.format == encoded.comparisonReference->format);
+			CODEC_VIS_CHECK(imported.color.primaries == source.color.primaries && imported.color.transfer == source.color.transfer);
+			CODEC_VIS_CHECK(imported.color.matrix == source.color.matrix && imported.color.range == source.color.range);
+
+			ImageObject original;
+			original.width = imported.width;
+			original.height = imported.height;
+			original.pixelFormat = imported.format;
+			original.decoded = std::make_shared<RawImage>(std::move(imported));
+			const auto input = image_decode_input(original);
+			const auto candidates = image_decoder_candidates(input);
+			bool native = false;
+			for (const auto& candidate : candidates) {
+				native |= candidate.info.id == "openapv";
+				const auto decoded = candidate.decode(*input.bytes);
+				CODEC_VIS_CHECK(decoded.codecSeconds > 0 && decoder_output_matches(input, decoded));
+				equal_samples(*original.decoded, *decoded.image);
+			}
+			CODEC_VIS_CHECK(native);
+
+			EncodedImage stream;
+			stream.hevcAnnexB = bytes;
+			stream.hevcAnnexB.insert(stream.hevcAnnexB.end(), bytes.begin(), bytes.end());
+			const auto first = backend.decodePreview(stream);
+			CODEC_VIS_CHECK(first.image);
+			equal_samples(*first.image, *original.decoded);
+			stream.hevcAnnexB.resize(bytes.size() - 1);
+			CODEC_VIS_CHECK(!backend.decodePreview(stream).image);
+			stream.hevcAnnexB = bytes;
+			stream.hevcAnnexB[8] = std::byte{0xff};
+			CODEC_VIS_CHECK(!backend.decodePreview(stream).image);
+		}
+	}
+	auto params = defaults(backend);
+	set(params, "preset", std::string("fast"));
+	set(params, "rate-control", std::string("abr"));
+	set(params, "target-size-kb", 32.);
+	run(backend, pattern(true, 513, 255), params);
+	const auto largeBudget = run_backend_encode(backend, source, params);
+	set(params, "target-size-kb", 1.);
+	const auto smallBudget = run_backend_encode(backend, source, params);
+	CODEC_VIS_CHECK(largeBudget.metadata.bytes.size() > smallBudget.metadata.bytes.size());
+	std::cout << "PASS OpenAPV profiles, color, rate control, import and decoder measurements\n";
+}
+
 void run_evc(const EncoderBackend& backend) {
 	for (const std::string profile : {"baseline", "main"}) {
 		for (const std::string depth : {"10", "12"}) {
@@ -140,6 +205,11 @@ void run_evc(const EncoderBackend& backend) {
 int main(int argc,char** argv) {
 	try {
 		const auto backends=initial_encoder_backends(std::span<const VaapiDeviceInfo>{});
+		if (argc != 2 || std::stoull(argv[1]) == OPENAPV.value) {
+			const auto* backend = find_backend(backends, OPENAPV);
+			CODEC_VIS_CHECK(backend && backend->queryCapabilities().snapshot.available);
+			run_openapv(*backend);
+		}
 		if (argc != 2 || std::stoull(argv[1]) == XEVE_EVC.value) {
 			const auto* backend = find_backend(backends, XEVE_EVC);
 			CODEC_VIS_CHECK(backend && backend->queryCapabilities().snapshot.available);

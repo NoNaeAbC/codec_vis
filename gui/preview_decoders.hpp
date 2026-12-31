@@ -17,6 +17,7 @@ enum class RgbSourceCodec { JpegLs, Jpeg2000, JpegXr };
 [[nodiscard]] DecodeResult decode_av2_preview(const EncodedImage& encoded);
 [[nodiscard]] DecodeResult decode_vvc_preview(const EncodedImage& encoded);
 [[nodiscard]] DecodeResult decode_evc_preview(const EncodedImage& encoded);
+[[nodiscard]] DecodeResult decode_apv_preview(const EncodedImage& encoded);
 [[nodiscard]] DecodeResult decode_jpegls_preview(const EncodedImage& encoded);
 [[nodiscard]] DecodeResult decode_jpeg_preview(const EncodedImage& encoded);
 [[nodiscard]] DecodeResult decode_jpeg2000_preview(const EncodedImage& encoded);

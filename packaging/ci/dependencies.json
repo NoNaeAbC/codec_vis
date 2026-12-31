@@ -4,6 +4,7 @@
   "vvdec": ["https://github.com/fraunhoferhhi/vvdec.git", "6f6bb29e375b6fdfd326ff1473e19c6ada7caaf0"],
   "uvg266": ["https://github.com/ultravideo/uvg266.git", "48dfc4932c6ba2ac741a07137b9ce2961cf95105"],
   "xeve": ["https://github.com/mpeg5/xeve.git", "fe229fec19e14907c60d65626ebd59f41517d9b3"],
+  "openapv": ["https://github.com/AcademySoftwareFoundation/openapv.git", "c1d5c27c43b38345d9caa4fab23fb77384ec5179"],
   "xevd": ["https://github.com/mpeg5/xevd.git", "8fa744e865e9bdb94a5d5da6a4ab18268cdc4bb4"],
   "dav2d": ["https://code.videolan.org/videolan/dav2d.git", "293407c3042636831bc246392bde470ed79307ce"],
   "svt-jpeg-xs": ["https://github.com/OpenVisualCloud/SVT-JPEG-XS.git", "f4720203534d6f5ea90f828a58814af5597461d7"],

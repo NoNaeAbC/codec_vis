@@ -1,5 +1,6 @@
 #include "codec_gui_x265.hpp"
 #include "codec_gui_xeve.hpp"
+#include "codec_gui_openapv.hpp"
 #include "codec_gui_image_io.hpp"
 #include "gui/raw_image_conversion.hpp"
 #include "libraw_const.h"
@@ -808,6 +809,11 @@ int main(int argc, char **argv) try {
 
 	const auto encoded_evc = codec_gui::encode_xeve_still_image(image, {});
 	dump_to_file("file.evc", encoded_evc.hevcAnnexB);
+
+	const auto apvInput = codec_gui::gui::convert_raw_image_format(
+		image, image.width % 2 ? codec_gui::PixelFormat::YUV444P10LE : codec_gui::PixelFormat::YUV422P10LE);
+	const auto encoded_apv = codec_gui::encode_openapv_still_image(apvInput, {});
+	dump_to_file("file.apv", encoded_apv.hevcAnnexB);
 
 	const auto encoded_av2 = codec_gui::encode_av2_still_image(image, {});
 	dump_to_file("file.av2", encoded_av2.hevcAnnexB);

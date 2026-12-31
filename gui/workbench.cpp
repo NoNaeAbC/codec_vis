@@ -1050,8 +1050,8 @@ namespace codec_gui::gui {
 			} else if (p.kind == ParamKind::Enum) {
 				std::vector<ui::Choice> values;
 				std::size_t             at = 0;
-				const auto scc = std::ranges::find(backend->params, "scc", &EncoderParamInfo::name);
-				const bool keepScc = scc != backend->params.end() && resolved_param_value(s, backend->id, *scc) == ParamValue{true};
+				const auto scc = std::ranges::find_if(backend->params, [](const auto& setting) { return setting.name == "scc"; });
+				const bool keepScc = scc != backend->params.end() && param_value_text(resolved_param_value(s, backend->id, *scc)) == "true";
 				for (std::size_t i = 0; i < p.enumValues.size(); ++i) {
 					bool allowed = true;
 					if (backend->id == OPENAPV) {
